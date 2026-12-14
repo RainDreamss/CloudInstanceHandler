@@ -176,6 +176,56 @@ class Resource(VolcInstance):
         counts = response.to_dict().get("resource_counts") or []
         return pd.DataFrame(counts)
 
+    async def fetch_service_status(self, region_id: str = "cn-north-1") -> Dict[str, Any]:
+        """
+        查询资源中心服务开通状态（GetResourceCenterStatus，无业务请求参数）
+
+        Returns:
+            Dict[str, Any]: 响应 to_dict()，关键字段：
+                - service_status: 服务开通状态
+                - init_status: 存量资源快照初始化状态（初始化完成后再查清单，否则可能不完整）
+                查询失败（非参数级错误）打印 [Error] 并返回空 dict
+        """
+        api_instance = self._create_api_instance(region_id)
+        try:
+            response = await asyncio.to_thread(
+                api_instance.get_resource_center_status,
+                volcenginesdkresourcecenter.GetResourceCenterStatusRequest(),
+            )
+            return response.to_dict()
+        except ApiException as e:
+            if getattr(e, "status", None) == 400:
+                raise
+            print(f"[Error] GetResourceCenterStatus failed: {e}")
+            return {}
+
+    async def enable_service(self, region_id: str = "cn-north-1") -> bool:
+        """
+        开通资源中心服务（EnableResourceCenter，无业务请求参数）
+
+        说明：
+        - 未开通时调用 SearchResources / GetResourceCounts 会报 400 ServiceNotEnabled；
+        - 开通成功后存量资源快照在后台初始化，建议轮询 fetch_service_status
+          直至 init_status 就绪再查询清单；
+        - 与 aliyun/Resource.py 同名方法的差异：火山响应体为空（无 RequestId），
+          故返回 bool（True 开通成功 / False 失败已打印 [Error]）而非 dict。
+
+        Returns:
+            bool: 是否开通成功（参数级错误仍立即上抛）
+        """
+        api_instance = self._create_api_instance(region_id)
+        try:
+            await asyncio.to_thread(
+                api_instance.enable_resource_center,
+                volcenginesdkresourcecenter.EnableResourceCenterRequest(),
+            )
+            return True
+        except ApiException as e:
+            if getattr(e, "status", None) == 400:
+                raise
+            print(f"[Error] EnableResourceCenter failed: {e}")
+            return False
+
     # ==================== 老手写签名实现（保留作降级备份） ==================== #
     # 经 common_request.py 的 HMAC-SHA256 签名直连 open.volcengineapi.com，
     # 返回 API 原始 PascalCase 字段。功能与 SDK 版等价，不发 DeprecationWarning
