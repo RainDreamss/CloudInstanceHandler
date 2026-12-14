@@ -18,7 +18,7 @@
 ## 安装
 
 ```bash
-git clone https://github.com/RainReam233/CloudInstanceHandler.git
+git clone https://github.com/RainDreamss/CloudInstanceHandler.git
 cd CloudInstanceHandler
 pip install -e .
 ```
@@ -87,6 +87,8 @@ BasicDataFrame                   # 数据模型 + 通用操作（统计、保存
 | 实例拉取 | `fetch_instance_info(instance_ids=…)`（实例 ID 列表参数四云统一为 `instance_ids`） |
 | 指标查询 | `fetch_metric_data(instance_ids=…, metric_name=…, time_range=…)`（四云同签名；`statistics_approach` 缺省 None 返回原始数据，统计需显式传入） |
 | 聚合统计 | `statistic_metric_data()`（合法统计方法唯一权威：last/max/min/avg/max_95/sum/all） |
+| 资源清单 | `fetch_instance_info()`（全量快照、覆盖语义）+ `fetch_resource_counts(group_by_key)`（统一输出列 `count`/`group_name`；华为云为 `fetch_resources_summary()`，腾讯云为客户端聚合） |
+| 告警规则 | `fetch_alarm_rules()` + `fetch_alarms_associated_resources()`（规则×资源展开表，统一规范列 `alarm_id`/`resource_id`/`scope`；`scope` 仅阿里/腾讯有，腾讯"绑定全部对象"策略为 `ALL`，无法枚举实例） |
 | 维度属性 | `self.dimension_name`（各云监控维度列名，如 instanceId / id / ResourceID） |
 | 保存 | `save_instance_info()` / `save_instance_data()` |
 | 云厂商标识 | `csp_name` 类属性 |
@@ -179,6 +181,7 @@ asyncio.run(main())
 | `get_metric_data()` / `get_metric_list()`（各云基类） | `fetch_metric_data()`（阿里云原生聚合版为 `fetch_metric_data_native()`） |
 | `getTimeDict()` | `get_time_range()` |
 | `getInsInfo()` | `fetch_instance_info()` |
+| `getRules()` / `expandInsInfo()`（火山云，含过渡名 `fetch_rules` / `expand_instance_info`） | `fetch_alarm_rules()` / `fetch_alarms_associated_resources()` |
 | `self.InsInfo` / `self.InsData` / `self.MetricData` | `self.instance_info` / `self.instance_data` / `self.metric_data` |
 | `saveInsInfo()` / `saveInsData()` | `save_instance_info()` / `save_instance_data()` |
 
@@ -198,6 +201,8 @@ asyncio.run(main())
   （Python 默认不显示该类告警，可用 `python -W always::DeprecationWarning` 查看），桩内自动完成老参数名映射
   并保留老签名的默认统计行为，功能不受影响，但将在未来版本移除。
   ⚠️ 别名桩仅保证**关键字传参**的老调用兼容（新签名首个位置参数为 `instance_ids`）。
+- 火山云 OBServer 过渡名 `fetch_rules` / `expand_instance_info` 同样保留为废弃别名（2.1.0 起），
+  注意展开表资源列已由 `ResourceID` 改名为规范列 `resource_id`（别名方法亦输出新列名）。
 - 各云的 `*insdatahandler.py` 单体老文件（如 `volcinsdatahandler.py`）**已从代码库移除并归档**，
   请改用 `cloudinstancehandler.<云厂商>.<模块>` 下的新实现（如 `cloudinstancehandler.volcengine.VPC`）。
 
