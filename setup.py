@@ -3,7 +3,7 @@ from setuptools import setup, find_packages
 
 setup(
     name="crazy-cloud-instance-handler",
-    version="2.1.0",
+    version="2.1.1",
     description="A unified multi-cloud instance monitoring & metrics collection toolkit (Aliyun / Huawei Cloud / Tencent Cloud / Volc Engine)",
     author="RainDream",
     author_email="2725522581@qq.com",

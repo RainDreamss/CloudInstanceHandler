@@ -1,4 +1,21 @@
 # 变更日志
+## [2.1.1] - 2026-12-15
+
+### Fixed
+
+- 腾讯云 Monitor 告警策略展开：默认策略（IsDefault=1，云监控为产品自动创建、应用于该 Namespace 全部实例）此前未被识别，落入直接绑定分支调用 DescribeBindingPolicyObjectList，因该接口对默认策略要求 GroupId 而抛 MissingParameter 异常。现默认策略与 IsBindAll 一致展开为 scope='ALL'，展开行保留 IsBindAll / IsDefault 原始列供调用方区分
+- 上述缺陷在真实账号冒烟中暴露：账号内仅有一条默认策略时，fetch_alarms_associated_resources 直接中断且无结果
+
+### Added
+
+- 火山云 Resource 新增 fetch_service_status / enable_service（对齐阿里云资源中心开通契约）：查询与开通资源中心服务。未开通时 SearchResources / GetResourceCounts 返回 400 ServiceNotEnabled（按错误策略上抛）；enable_service 返回 bool（火山开通响应体无 RequestId，与阿里云同名方法返回 dict 不同）
+- 火山云 fetch_service_status 返回 init_status（存量快照初始化状态）：实测 'Pending' 期间清单查询已可返回数据，该字段仅作完整度参考、不阻塞调用
+
+### Notes
+
+- 火山云资源中心与阿里云一样需一次性开通后才可查询清单；开通属账号级写操作，凭证需具备相应权限（只读密钥无法开通）
+- 华为云资源清单与告警规则（RMS / CES）本期暂不推进真实联调，接口保留，计划下一期适配
+
 ## [2.1.0] - 2026-12-05
 
 ### Added
