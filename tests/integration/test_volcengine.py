@@ -15,6 +15,7 @@ from cloudinstancehandler.volcengine.IAM import IAM
 from cloudinstancehandler.volcengine.ECS import ECS
 from cloudinstancehandler.volcengine.VPC import BandwidthPackage
 from cloudinstancehandler.volcengine.Resource import Resource
+from cloudinstancehandler.volcengine.VolcObserve import OBServer
 from cloudinstancehandler.common.funcs import get_time_range
 
 pytestmark = pytest.mark.integration
@@ -34,9 +35,18 @@ def test_ecs_fetch_regions(credentials):
 
 
 def test_resource_center_search(credentials):
-    """ResourceCenter 资源清单（官方 SDK 版）：资源计数 + 首页明细抽样（max_pages=1 不拉全量）"""
+    """ResourceCenter 资源清单（官方 SDK 版）：服务状态 → 资源计数 → 首页明细抽样（max_pages=1 不拉全量）
+
+    未开通资源中心时自动 skip（开通属账号级写操作，测试中不代做；
+    可经 Resource.enable_service() 或控制台开通）。
+    """
     ak, sk = credentials("volcengine")
     resource = Resource(ak, sk)
+
+    status = asyncio.run(resource.fetch_service_status())
+    print(f"[1] fetch_service_status: {status}")
+    if status.get("service_status") != "Enabled":
+        pytest.skip("火山资源中心未开通")
 
     df_counts = asyncio.run(resource.fetch_resource_counts(group_by_key="ResourceType"))
     print("\n===== Resource.fetch_resource_counts() =====")
@@ -50,6 +60,21 @@ def test_resource_center_search(credentials):
     if records:
         # SDK 版返回 snake_case 字段（签名版 *_signed 为 PascalCase）
         assert 'resource_id' in records[0], f"字段命名异常: {list(records[0].keys())}"
+
+
+def test_observe_alarm_rules(credentials):
+    """可观测告警规则：规则清单 + 按规则维度本地展开（规范列 alarm_id/resource_id）"""
+    ak, sk = credentials("volcengine")
+    ob = OBServer(ak, sk)
+
+    rules = asyncio.run(ob.fetch_alarm_rules())
+    print(f"[test] 告警规则数: {len(rules)}")
+    if rules:
+        df = ob.fetch_alarms_associated_resources()
+        print("\n===== OBServer.fetch_alarms_associated_resources() =====")
+        print(df.head(20).to_string())
+        if not df.empty:
+            assert set(df.columns) >= {"alarm_id", "resource_id"}
 
 
 # ==================== 以下为原脚本中注释保留的试验片段（按需取用，ak/sk 经 credentials("volcengine") 获取） ====================
