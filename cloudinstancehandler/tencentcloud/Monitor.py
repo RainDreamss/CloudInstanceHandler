@@ -164,8 +164,9 @@ class Monitor(TencentCloudInstance):
         同步方法（N+1 同步循环，对齐 hwyun/CES.py 同名方法）。逐策略按绑定形态分流，
         输出规范列 alarm_id / resource_id / scope，并带上策略原始字段列（PolicyName /
         Namespace / Enable / IsBindAll 等）：
-        - IsBindAll 为真 → 一行 scope='ALL'、resource_id=None。绑定全部对象的策略无法枚举
-          实例，该 Namespace + Region 下的资源全视为已覆盖
+        - IsBindAll 或 IsDefault 为真 → 一行 scope='ALL'、resource_id=None。绑定全部对象
+          与默认策略（自动应用于该 Namespace 全部实例）均无法枚举实例，该 Namespace +
+          Region 下的资源全视为已覆盖（行内保留 IsBindAll / IsDefault 原始列可区分）
         - TagInstances 非空 → 每个标签条目一行 scope='TAG'、resource_id=None，附 tag_key /
           tag_value 列。标签绑定需反查标签服务展开，本方法不做，由调用方按 tag_key /
           tag_value 自行反查
@@ -227,8 +228,10 @@ class Monitor(TencentCloudInstance):
             row.update(extra)
             return row
 
-        # 形态一：绑定全部对象，无法枚举实例
-        if self._flag(policy.get("IsBindAll")):
+        # 形态一：绑定全部对象，无法枚举实例。
+        # 默认策略（IsDefault=1）自动应用于该 Namespace 全部实例（含未来新建），同样无法枚举，
+        # 语义等同全量覆盖；此类策略调 DescribeBindingPolicyObjectList 会报 MissingParameter GroupId
+        if self._flag(policy.get("IsBindAll")) or self._flag(policy.get("IsDefault")):
             return [base_row("ALL")]
 
         # 形态二：标签绑定（标签 → 实例的展开交由调用方反查）
