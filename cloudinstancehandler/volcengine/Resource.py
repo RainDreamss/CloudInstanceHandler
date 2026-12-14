@@ -182,8 +182,10 @@ class Resource(VolcInstance):
 
         Returns:
             Dict[str, Any]: 响应 to_dict()，关键字段：
-                - service_status: 服务开通状态
-                - init_status: 存量资源快照初始化状态（初始化完成后再查清单，否则可能不完整）
+                - service_status: 服务开通状态，开通后为 'Enabled'
+                - init_status: 存量资源快照初始化状态，未开通为 None、开通后初期为 'Pending'。
+                  实测 'Pending' 期间 SearchResources / GetResourceCounts 已可返回数据，故该字段
+                  仅作快照完整度参考，不阻塞查询（与阿里 InitialStatus 需轮询到 'Finished' 不同）
                 查询失败（非参数级错误）打印 [Error] 并返回空 dict
         """
         api_instance = self._create_api_instance(region_id)
