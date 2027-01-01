@@ -1,4 +1,25 @@
 # 变更日志
+## [2.3.0] - 2027-01-02
+
+### Added
+
+- 统一错误上报框架：common/exceptions.py 提供 CIDError 异常族（参数/权限/服务未开通/限流/网络/服务端/业务码七类），异常携带结构化上下文（cloud/module/method/code/request_id/region_id）与 to_dict()；classify_error 为唯一分类点
+- BasicDataFrame 新增 _handle_fetch_error 统一错误策略助手与 strict 属性（默认 False）：参数级/服务未开通错误恒上抛；其余类别 strict=True 时包装为 CID* 异常上抛，默认记录日志后容错返回已收集部分（老契约不变）。strict 模式建议平台异步任务开启，失败显式进任务状态机
+- 四云基类各新增 _extract_sdk_error 提取器，SDK 异常形态差异收敛于每云一处；新增产品模块的错误处理只需在 except 位点调用统一助手
+- 错误输出由 print 改为 logging 记录（logger 名 cid.<cloud>.<类名>，结构化上下文在 record.cid_context）：CID 不配置 handler，下游既有 logging 体系经层级传播自动接收；未配置时 WARNING 及以上经 logging.lastResort 输出 stderr，可见性不丢
+
+### Changed
+
+- [重要] 8 个新模块（华为 RMS/CES、火山 Resource/OBServer、阿里 Resource/CMS、腾讯 Resource/Monitor）接入统一错误策略：参数级错误的异常类型由原生 SDK 异常改为 CIDParameterError（__cause__ 与 original 属性保留原异常）；直接捕获原生 SDK 异常类型的调用方需同步调整
+- [重要] ServiceNotEnabled（依赖服务未开通，如资源中心）统一为恒上抛 CIDServiceNotEnabledError：阿里云侧原为容错返回空，现改为显式报错，根治"空结果被误读为无资源"；火山侧原本上抛，行为不变
+- 火山云 OBServer.fetch_alarm_rules 的参数级错误由容错改为上抛（对齐四云统一策略）
+- 阿里云 CMS 业务码失败（Code 非 200）经 CIDBusinessError 走统一入口：strict=True 时上抛，默认记日志容错
+
+### Notes
+
+- 老路径（各云基类指标查询、CBWP/AntiDDoS 等存量模块）尚未接入统一策略，保持原错误行为，后续逐步迁移
+- 容错模式（默认）下返回部分数据的语义与 2.2.0 一致；需要程序化区分"空结果"与"拉取失败"的调用方应开启 strict=True 并捕获 CIDError
+
 ## [2.2.0] - 2027-01-01
 
 ### Changed
