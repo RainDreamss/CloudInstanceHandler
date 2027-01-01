@@ -1,4 +1,14 @@
 # 变更日志
+## [2.4.1] - 2027-01-02
+
+### Fixed
+
+- 火山云 OBServer.fetch_alarms_associated_resources 展开表补齐规范列 alarm_id：此前仅产出 resource_id，规则 ID 只在原生 id 列，是 2.1.0 告警规则契约（规范列 alarm_id/resource_id）在四云中的唯一缺口。现 alarm_id 由原生 id 复制并与 resource_id 一并前置，跨云可按同名列直接 join。非破坏：原生 id 列保留（对齐阿里保留 RuleId / 腾讯保留 PolicyId 约定）；火山无 ALL 绑定形态，无 scope 列（同华为）
+
+### Notes
+
+- 此前以原生 id 列绕过该缺口的调用方（如归一层 alarm_id or id 回退）可在补列后直接取 alarm_id；保留原生 id 列不变，回退留着亦无害
+
 ## [2.4.0] - 2027-01-02
 
 ### Changed
