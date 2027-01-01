@@ -1,4 +1,21 @@
 # 变更日志
+## [2.2.0] - 2027-01-01
+
+### Changed
+
+- 阿里云基类指标查询（fetch_metric_data / fetch_metric_data_native / get_metric_last_next_token）底层由老一代 aliyun-python-sdk-core/cms（AcsClient 范式）切换为 Tea 系 alibabacloud_cms20190101：方法签名、同步性质、批次切分、返回结构与统计行为保持不变，调用方无需修改代码（真实 API 与等价性 mock 双重验证）
+- setup.py 移除老一代依赖 aliyun-python-sdk-core、aliyun-python-sdk-cms：全新安装不再拉取，阿里云产品包全部为 Tea 系
+- 阿里云基类移除 self.credentials 属性（老 SDK AccessKeyCredential 对象，普查 CID/下游无外部引用）；凭证仍经构造参数 access_key / secret_key 传入，用法不变
+
+### Added
+
+- 火山云基类 fetch_metric_data 支持 dimensions_df 多维度查询（对齐华为云/阿里云语义：DataFrame 每行一个维度组合，列名=维度名），移除原 NotImplementedError；多维度场景建议显式传 group_by（默认维度列可能不在结果表中）
+
+### Notes
+
+- 火山云 dimensions_df 与 instance_ids 二选一，两者皆 None 时抛 ValueError（对齐阿里云）；空 instance_ids 列表仍返回空表
+- 阿里云指标查询的异常类型随 SDK 切换变化（老 aliyunsdkcore ServerException/ClientException → Tea 系异常）；直接捕获老 SDK 异常类型的调用方需同步调整（CID 现有调用方普查无此用法）
+
 ## [2.1.1] - 2026-12-15
 
 ### Fixed
