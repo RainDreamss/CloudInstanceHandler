@@ -1,4 +1,24 @@
 # 变更日志
+## [2.4.0] - 2027-01-02
+
+### Changed
+
+- [重要] 全部存量模块接入统一错误上报策略（阿里 ECS/VPC/SLB/NGW/AntiDDoS/RAM，华为 ECS/ELB/IAM/VPC 与指标基类，腾讯 CAM/VPC 与指标基类，火山 ECS/VPC/IAM/RDS/Redis/CLB/NAT 与指标基类）：参数级错误（HTTP 400 / MissingParameter / InvalidParameter）与服务未开通由容错吞掉改为恒上抛 CIDParameterError / CIDServiceNotEnabledError；其余类别 strict=True 时上抛 CID*，默认记日志后容错返回已收集部分（容错返回语义逐方法保留）
+- [重要] 参数级错误异常类型统一为 CID*（__cause__ 与 original 属性保留原 SDK 异常）；直接捕获原生 SDK 异常类型的调用方需同步调整
+- 并发结果循环（asyncio.gather return_exceptions=True）增加 CID* 穿透重抛：参数级/服务未开通恒穿透、strict 全穿透，修复异常被结果循环吞掉的问题
+- 内部子 handler（排名/绑定信息查询等内部创建的子查询对象）继承外层 strict 设置
+- 错误输出统一由 print 改为 logging 记录（logger 名 cid.<cloud>.<类名>）；未配置 handler 时 WARNING 及以上经 logging.lastResort 可见
+- 错误分类 refine：无状态无码的程序意外错误归未知（CIDError），仅连接类异常（ConnectionError/TimeoutError/OSError）归 CIDNetworkError
+
+### Fixed
+
+- 阿里云 ECS.modify_instance_attribute 与 Disks.create_snapshot 向 Tea 请求模型传入不接受的 region_id 致构造即 TypeError，两写操作此前完全不可用；地域由客户端 endpoint 决定，移除冗余参数
+
+### Notes
+
+- script/ 等依赖老容错行为的本地脚本：以前被吞掉的参数级错误将显式抛出（预期改进，运行生产脚本前需知晓）
+- 阿里云基类指标查询三方法保持异常原生上抛（已是显式失败，未接入容错策略）；文件 I/O 兜底、json 解析守卫、事件循环回退等非 API 错误位点保持原样
+
 ## [2.3.0] - 2027-01-02
 
 ### Added
