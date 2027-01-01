@@ -9,7 +9,7 @@ import pytest
 from cloudinstancehandler.hwyun.VPC import GEIP, GBWP, PORT
 from cloudinstancehandler.hwyun import VPC as vpc_mod
 from cloudinstancehandler.common.exceptions import (
-    CIDNetworkError, CIDParameterError, CIDPermissionError,
+    CIDError, CIDParameterError, CIDPermissionError,
 )
 from huaweicloudsdkcore.exceptions.exceptions import ClientRequestException, SdkError
 
@@ -167,6 +167,6 @@ async def test_port_unexpected_exception_handled(install_fake_client):
     port2 = PORT(FAKE_AK, FAKE_SK)
     port2.strict = True
     install_fake_client(vpc_mod, "hwvpcv2.VpcClient", FakeVpcClient(show_fn))
-    with pytest.raises(CIDNetworkError):
+    with pytest.raises(CIDError):  # ValueError 意外错误归未知（refine 后不再误标 network）
         await port2.fetch_instance_info_async(
             "cn-north-4", ["port-test-001", "port-test-002"], max_concurrency=2)

@@ -85,7 +85,9 @@ def classify_error(status: Optional[int], code: Any, message: Any) -> type:
     """唯一分类点：(status, code, message) → CID* 异常类。
 
     status 可能为 None（腾讯 SDK 异常无 HTTP 状态、网络异常无响应）；
-    code/message 可能为 None。分类优先级：服务未开通 > 参数级 > 权限 > 限流 > 5xx > 业务码 > 网络 > 未知。
+    code/message 可能为 None。分类优先级：服务未开通 > 参数级 > 权限 > 限流 > 5xx > 业务码 > 未知。
+    网络类不在此判定（无状态无码也可能是程序意外错误，不能一律标 network）：
+    由 _handle_fetch_error 按异常类型（ConnectionError/TimeoutError/OSError）识别。
     """
     code_s = str(code or "")
     text = f"{code_s} {message or ''}"
@@ -105,6 +107,4 @@ def classify_error(status: Optional[int], code: Any, message: Any) -> type:
         return CIDServerError
     if status == 200 and code_s and code_s not in ("200", "0", "OK", "Success"):
         return CIDBusinessError
-    if status is None and not code_s:
-        return CIDNetworkError
     return CIDError

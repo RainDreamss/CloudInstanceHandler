@@ -293,7 +293,7 @@ def test_base_fetch_metric_data_unexpected_error(monkeypatch, caplog):
     with caplog.at_level(logging.WARNING, logger="cid.TencentCloud.TencentCloudInstance"):
         df = base.fetch_metric_data(["ins-test001"], "CPUUtilization", _time_range())
     assert df.empty
-    assert caplog.records[-1].cid_context["error_type"] == "network"
+    assert caplog.records[-1].cid_context["error_type"] == "unknown"  # refine：程序意外错误不误标 network
 
     base.strict = True
     with pytest.raises(CIDError):

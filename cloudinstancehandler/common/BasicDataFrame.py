@@ -4,7 +4,7 @@ import os
 import pandas as pd
 from typing import List, Dict, Any, Optional
 
-from cloudinstancehandler.common.exceptions import CIDError, classify_error, ALWAYS_RAISE
+from cloudinstancehandler.common.exceptions import CIDError, CIDNetworkError, classify_error, ALWAYS_RAISE
 
 # ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # DATA_DIR = os.path.join(ROOT_DIR, 'data')
@@ -146,6 +146,9 @@ class BasicDataFrame():
         else:
             info = self._extract_sdk_error(e)
             cls = classify_error(info["status"], info["code"], info["message"])
+            # 无状态无码时 classify 归未知；仅连接类异常按类型识别为网络错误（避免把程序意外错误误标 network）
+            if cls is CIDError and isinstance(e, (ConnectionError, TimeoutError, OSError)):
+                cls = CIDNetworkError
             exc = cls(str(e), cloud=self.csp_name, module=self.instance_type, method=method,
                       region_id=region_id, code=info["code"], request_id=info["request_id"], original=e)
         if isinstance(exc, ALWAYS_RAISE) or self.strict:

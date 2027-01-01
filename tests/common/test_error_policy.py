@@ -58,12 +58,12 @@ class _Probe(BasicDataFrame):
     (500, None, "internal", CIDServerError),
     (503, None, "unavailable", CIDServerError),
     (200, "500", "business fail", CIDBusinessError),
-    (None, None, "connection reset", CIDNetworkError),
+    (None, None, "connection reset", CIDError),  # 无状态无码 → 未知（网络由助手按异常类型识别）
     (None, "InternalError", "weird", CIDError),  # 有码无状态 → 未知，不误判网络
 ], ids=[
     "400", "missing-param", "invalid-param", "svc-not-enabled-400", "svc-not-enabled-code",
     "403", "401", "authfailure", "implicitdeny", "429", "throttling", "requestlimit",
-    "500", "503", "business", "network", "unknown",
+    "500", "503", "business", "no-status-no-code", "unknown",
 ])
 def test_classify(status, code, message, expected):
     assert classify_error(status, code, message) is expected
@@ -188,9 +188,18 @@ def test_service_not_enabled_always_raises(strict):
 
 def test_network_tolerant_and_strict(caplog):
     probe = _Probe()
-    e = _fake_error(status=None, code=None, message="connection reset", request_id=None)
+    e = ConnectionError("connection reset")  # 连接类异常按类型识别为网络错误
     with caplog.at_level(logging.WARNING, logger="cid.TestCloud._Probe"):
         assert probe._handle_fetch_error(e, method="m") is None
     probe.strict = True
     with pytest.raises(CIDNetworkError):
         probe._handle_fetch_error(e, method="m")
+
+
+def test_unexpected_error_unknown_not_network():
+    """程序意外错误（无状态无码、非连接类）归未知，不误标 network"""
+    probe = _Probe()
+    probe.strict = True
+    with pytest.raises(CIDError) as ei:
+        probe._handle_fetch_error(ValueError("unexpected processing error"), method="m")
+    assert type(ei.value) is CIDError
