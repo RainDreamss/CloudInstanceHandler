@@ -212,13 +212,10 @@ class TencentCloudInstance(BasicDataFrame):
                     time.sleep(sleep_time)
 
             except TencentCloudSDKException as e:
-                print(f"[Error] Tencent Cloud SDK Exception at batch {idx//page_size}:")
-                print(f"  Request ID: {e.requestId}")
-                print(f"  Error Code: {e.code}")
-                print(f"  Error Message: {e.message}")
+                self._handle_fetch_error(e, method="fetch_metric_data", region_id=region_id)
                 continue
             except Exception as e:
-                print(f"[Error] Unexpected error at batch {idx//page_size}: {e}")
+                self._handle_fetch_error(e, method="fetch_metric_data", region_id=region_id)
                 continue
 
         # ===== 处理查询结果 =====

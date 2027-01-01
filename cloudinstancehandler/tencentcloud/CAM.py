@@ -67,7 +67,7 @@ class CAM(TencentCloudInstance):
                 self._accumulate_instance_info(raw_records)
 
         except Exception as e:
-            print(f"[Error] Failed to fetch CAM users: {e}")
+            self._handle_fetch_error(e, method="fetch_instance_info")
             raise
 
         return raw_records
@@ -121,7 +121,7 @@ class CAM(TencentCloudInstance):
             Optional[Dict[str, Any]]: 用户信息字典，不存在返回None
 
         Raises:
-            TencentCloudSDKException: API调用失败时抛出异常
+            CIDError: API 调用失败时按统一错误策略上抛（参数级/服务未开通恒上抛）
         """
         client = self._create_client()
         req = models.GetUserRequest()
@@ -133,6 +133,7 @@ class CAM(TencentCloudInstance):
         except TencentCloudSDKException as e:
             if "UserNotExist" in str(e):
                 return None
+            self._handle_fetch_error(e, method="fetch_user_async")
             raise
 
     async def fetch_all_users_async(
@@ -180,7 +181,7 @@ class CAM(TencentCloudInstance):
                 req.Page += 1
 
             except TencentCloudSDKException as e:
-                print(f"[Error] Failed to fetch page {req.Page}: {e}")
+                self._handle_fetch_error(e, method="fetch_all_users_async")
                 break
 
         return records
@@ -207,7 +208,7 @@ class CAM(TencentCloudInstance):
             groups = resp.Groups or []
             return [json.loads(group.to_json_string()) for group in groups]
         except TencentCloudSDKException as e:
-            print(f"[Error] Failed to get groups for user '{user_name}': {e}")
+            self._handle_fetch_error(e, method="get_user_groups_async")
             raise
 
     async def get_user_policies_async(
@@ -250,7 +251,7 @@ class CAM(TencentCloudInstance):
                     result["group_policies"].extend(policies)
 
         except TencentCloudSDKException as e:
-            print(f"[Error] Failed to get policies for user '{user_name}': {e}")
+            self._handle_fetch_error(e, method="get_user_policies_async")
             raise
 
         return result

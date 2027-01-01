@@ -8,7 +8,6 @@ from tencentcloud.common.profile.client_profile import ClientProfile
 from tencentcloud.common.profile.http_profile import HttpProfile
 from tencentcloud.common.exception.tencent_cloud_sdk_exception import TencentCloudSDKException
 from tencentcloud.vpc.v20170312 import vpc_client, models
-from pprint import pprint
 
 class BWP(TencentCloudInstance):
     def __init__(self,access_key,secret_key)-> None:
@@ -55,7 +54,7 @@ class EIP(TencentCloudInstance):
             return resp.to_json_string()
 
         except TencentCloudSDKException as err:
-            pprint(err)
+            self._handle_fetch_error(err, method="AssociateEIP", region_id=region)
 
 class ENI(TencentCloudInstance):
     def __init__(self,access_key,secret_key)-> None:
@@ -79,7 +78,7 @@ class ENI(TencentCloudInstance):
             resp = client.CreateNetworkInterface(req)
             return json.loads(resp.to_json_string())
         except TencentCloudSDKException as err:
-            print(err)
+            self._handle_fetch_error(err, method="CreateENI", region_id=region_id)
             # return False
 
     # def BatchCreateENI(self,df_data_params):
@@ -121,7 +120,7 @@ class ENI(TencentCloudInstance):
                 resp_list.append(json.loads(resp.to_json_string()))
             return resp_list
         except TencentCloudSDKException as err:
-            print(err)
+            self._handle_fetch_error(err, method="AssociateSecurityGroups", region_id=region)
             return False
 
     def AssociateInstance(self,region,eni_id,instance_id):
@@ -145,9 +144,9 @@ class ENI(TencentCloudInstance):
             resp = client.AttachNetworkInterface(req)
             print(resp.to_json_string())
         except TencentCloudSDKException as err:
-            print(err)
+            self._handle_fetch_error(err, method="AssociateInstance", region_id=region)
 
-    
+
 # {
 #     "NetworkInterface": {
 #         "NetworkInterfaceId": "eni-xxxxxxxx",
