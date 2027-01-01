@@ -2,10 +2,12 @@
 
 import pandas as pd
 import asyncio
+import logging
 from typing import List, Dict, Any, Optional
 
 from cloudinstancehandler.common.funcs import *
 from cloudinstancehandler.aliyun.AliyunInstance import AliyunInstance
+from cloudinstancehandler.common.exceptions import CIDError, ALWAYS_RAISE
 
 # --- 新版 Tea SDK 导入 ---
 from alibabacloud_tea_openapi import models as open_api_models
@@ -64,10 +66,8 @@ class AntiDDoS(AliyunInstance):
             else:
                 return None
         except Exception as e:
-            # 参数级错误立即上抛，避免被吞成 None/空结果（与 CBWP/NGW 2.0.1 策略一致）
-            if "MissingParameter" in str(e) or "InvalidParameter" in str(e):
-                raise
-            print(f"[Error] Failed to query IP location for {ip_address}: {e}")
+            # 统一错误策略：参数级/服务未开通恒上抛；其余记日志容错返回 None（strict 时上抛）
+            self._handle_fetch_error(e, method="fetch_eip_location_async", region_id=region_id)
             return None
 
     async def fetch_eip_location_batch_async(
@@ -119,13 +119,17 @@ class AntiDDoS(AliyunInstance):
         # 过滤结果
         valid_results = []
         for res in results:
-            if isinstance(res, dict):
+            if isinstance(res, CIDError):
+                # gather 捕获的 CID*：参数级/服务未开通或 strict 恒上抛（穿透并发）
+                if isinstance(res, ALWAYS_RAISE) or self.strict:
+                    raise res
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] batch task error: %s", res)
+            elif isinstance(res, dict):
                 valid_results.append(res)
             elif isinstance(res, Exception):
-                # 参数级错误不静默过滤，上抛调用方（与单查路径策略一致）
-                if "MissingParameter" in str(res) or "InvalidParameter" in str(res):
-                    raise res
-                print(f"[Error] Unexpected task error: {res}")
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] Unexpected task error: %s", res)
 
         if auto_accumulate and valid_results:
             self._accumulate_instance_info(valid_results)

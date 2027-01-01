@@ -2,12 +2,14 @@
 
 import pandas as pd
 import asyncio
+import logging
 from typing import List, Dict, Any, Optional
-from pprint import pprint 
+from pprint import pprint
 
 from cloudinstancehandler.common.funcs import *
 from cloudinstancehandler.aliyun.AliyunInstance import AliyunInstance
 from cloudinstancehandler.common.funcs import get_time_range
+from cloudinstancehandler.common.exceptions import CIDError, ALWAYS_RAISE
 
 from alibabacloud_tea_openapi import models as open_api_models
 from alibabacloud_vpc20160428.client import Client as VpcClient
@@ -82,11 +84,8 @@ class CBWP(AliyunInstance):
                     items = resp.body.common_bandwidth_packages.common_bandwidth_package or []
                     return [item.to_map() for item in items]
                 except Exception as e:
-                    # 参数级错误立即上抛，避免被吞成"恒为空/假404"（2026-11-29 CBWP 漏传 region_id 教训）
-                    if "MissingParameter" in str(e) or "InvalidParameter" in str(e):
-                        raise
-                    print(f"[Error] Failed to fetch CBWP {bandwidth_package_id} in {region_id}: {e}")
-                    # log.Warning(f"Failed to fetch CBWP {cbwp_id} in {region_id}: {e}")
+                    # 统一错误策略：参数级/服务未开通恒上抛；其余记日志容错返回空批次（strict 时上抛）
+                    self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                     return []  # 失败返回空列表，不中断整体流程
 
         # 并发执行，semaphore限流
@@ -96,10 +95,16 @@ class CBWP(AliyunInstance):
 
         records = []
         for res in results:
-            if isinstance(res, list):
+            if isinstance(res, CIDError):
+                if isinstance(res, ALWAYS_RAISE) or self.strict:
+                    raise res
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] batch task error: %s", res)
+            elif isinstance(res, list):
                 records.extend(res)
             elif isinstance(res, Exception):
-                print(f"[Error] Unexpected task error: {res}")
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] Unexpected task error: %s", res)
 
         return records
 
@@ -129,10 +134,7 @@ class CBWP(AliyunInstance):
                 req.page_number += 1
 
             except Exception as e:
-                # 参数级错误立即上抛，避免被吞成"恒为空"（2026-11-29 CBWP 漏传 region_id 教训）
-                if "MissingParameter" in str(e) or "InvalidParameter" in str(e):
-                    raise
-                print(f"[Error] Failed to fetch page {req.page_number} in {region_id}: {e}")
+                self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                 break
 
         return records
@@ -201,7 +203,7 @@ class EIP(AliyunInstance):
                 self._accumulate_instance_info(raw_records)
 
         except Exception as e:
-            print(f"[Error] Failed to fetch EIP info in {region_id}: {e}")
+            self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
             raise
 
         return raw_records
@@ -234,7 +236,7 @@ class EIP(AliyunInstance):
                     items = resp.body.eip_addresses.eip_address or []
                     return [item.to_map() for item in items]
                 except Exception as e:
-                    print(f"[Error] Failed to fetch EIP info in {region_id}: {e}")
+                    self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                     return []
 
         # 并发执行，semaphore限流
@@ -258,10 +260,16 @@ class EIP(AliyunInstance):
 
         records = []
         for res in results:
-            if isinstance(res, list):
+            if isinstance(res, CIDError):
+                if isinstance(res, ALWAYS_RAISE) or self.strict:
+                    raise res
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] batch task error: %s", res)
+            elif isinstance(res, list):
                 records.extend(res)
             elif isinstance(res, Exception):
-                print(f"[Error] Unexpected task error: {res}")
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] Unexpected task error: %s", res)
 
         # seen_keys = set()
         # unique_records = []
@@ -331,7 +339,7 @@ class EIP(AliyunInstance):
                     break
                 req.page_number += 1
             except Exception as e:
-                print(f"[Error] Failed to fetch EIP page {req.page_number} in {region_id}: {e}")
+                self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                 break
 
         return records
@@ -383,6 +391,7 @@ class EIP(AliyunInstance):
             if not eni_df.empty:
                 eni_ids = eni_df["InstanceId"].dropna().unique().tolist()
                 eni_handler = ENIhandler(self.access_key, self.secret_key)
+                eni_handler.strict = self.strict  # strict 模式继承到内部子查询
                 await eni_handler.fetch_instance_info(
                     region_id=region_id,
                     instance_ids=eni_ids,
@@ -438,6 +447,7 @@ class EIP(AliyunInstance):
             ]['target_instance_id'].unique().tolist()
             if ecs_targets:
                 ecs_handler = ECShandler(self.access_key, self.secret_key)
+                ecs_handler.strict = self.strict
                 ecs_result = await ecs_handler.fetch_instance_info(
                     region_id=region_id,
                     instance_ids=ecs_targets,
@@ -454,6 +464,7 @@ class EIP(AliyunInstance):
             ]['target_instance_id'].unique().tolist()
             if slb_targets:
                 slb_handler = SLBhandler(self.access_key, self.secret_key)
+                slb_handler.strict = self.strict
                 slb_result = await slb_handler.fetch_instance_info(
                     region_id=region_id,
                     instance_ids=slb_targets,
@@ -470,6 +481,7 @@ class EIP(AliyunInstance):
             ]['target_instance_id'].unique().tolist()
             if nat_targets:
                 ngw_handler = NGWhandler(self.access_key, self.secret_key)
+                ngw_handler.strict = self.strict
                 nat_result = await ngw_handler.fetch_instance_info(
                     region_id=region_id,
                     instance_ids=nat_targets,
@@ -696,7 +708,7 @@ class EIP(AliyunInstance):
 
             return record
         except Exception as e:
-            print(f"[Error] Associate EipAddress Failed in {region_id}, AllocationId: {allocation_id}, InstanceId: {instance_id}, Error: {e}")
+            self._handle_fetch_error(e, method="associate_eip_address", region_id=region_id)
             return None
 
 
@@ -751,7 +763,7 @@ class IPv6(AliyunInstance):
                 self._accumulate_instance_info(raw_records)
 
         except Exception as e:
-            print(f"[Error] Failed to fetch IPv6 info in {region_id}: {e}")
+            self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
             raise
 
         return raw_records
@@ -788,7 +800,7 @@ class IPv6(AliyunInstance):
                         item['RegionId'] = region_id
                     return result
                 except Exception as e:
-                    print(f"[Error] Failed to fetch IPv6 by IDs in {region_id}: {e}")
+                    self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                     return []
 
         # 分片并发查询
@@ -799,10 +811,16 @@ class IPv6(AliyunInstance):
 
         records = []
         for res in results:
-            if isinstance(res, list):
+            if isinstance(res, CIDError):
+                if isinstance(res, ALWAYS_RAISE) or self.strict:
+                    raise res
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] batch task error: %s", res)
+            elif isinstance(res, list):
                 records.extend(res)
             elif isinstance(res, Exception):
-                print(f"[Error] Unexpected task error: {res}")
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] Unexpected task error: %s", res)
 
         return records
 
@@ -838,7 +856,7 @@ class IPv6(AliyunInstance):
                         item['RegionId'] = region_id
                     return result
                 except Exception as e:
-                    print(f"[Error] Failed to fetch IPv6 by addresses in {region_id}: {e}")
+                    self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                     return []
 
         # 分片并发查询
@@ -849,10 +867,16 @@ class IPv6(AliyunInstance):
 
         records = []
         for res in results:
-            if isinstance(res, list):
+            if isinstance(res, CIDError):
+                if isinstance(res, ALWAYS_RAISE) or self.strict:
+                    raise res
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] batch task error: %s", res)
+            elif isinstance(res, list):
                 records.extend(res)
             elif isinstance(res, Exception):
-                print(f"[Error] Unexpected task error: {res}")
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] Unexpected task error: %s", res)
 
         return records
 
@@ -895,7 +919,7 @@ class IPv6(AliyunInstance):
                     break
                 req.page_number += 1
             except Exception as e:
-                print(f"[Error] Failed to fetch IPv6 page {req.page_number} in {region_id}: {e}")
+                self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                 break
 
         return records
@@ -979,6 +1003,7 @@ class IPv6(AliyunInstance):
             if not eni_df.empty:
                 eni_ids = eni_df["AssociatedInstanceId"].dropna().unique().tolist()
                 eni_handler = ENIhandler(self.access_key, self.secret_key)
+                eni_handler.strict = self.strict  # strict 模式继承到内部子查询
                 await eni_handler.fetch_instance_info(
                     region_id=region_id,
                     instance_ids=eni_ids,
@@ -1018,6 +1043,7 @@ class IPv6(AliyunInstance):
             instance_ids = region_data['InstanceId'].unique().tolist()
             if instance_ids:
                 ecs_handler = ECShandler(self.access_key, self.secret_key)
+                ecs_handler.strict = self.strict
                 ecs_result = await ecs_handler.fetch_instance_info(
                     region_id=region_id,
                     instance_ids=instance_ids,

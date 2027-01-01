@@ -2,11 +2,13 @@
 
 import pandas as pd
 import asyncio
+import logging
 from typing import List, Dict, Any, Optional
 from pprint import pprint
 
 from cloudinstancehandler.aliyun.AliyunInstance import AliyunInstance
 from cloudinstancehandler.common.funcs import get_time_range
+from cloudinstancehandler.common.exceptions import CIDError, ALWAYS_RAISE
 
 # --- 新版 Tea SDK 导入 ---
 from alibabacloud_tea_openapi import models as open_api_models
@@ -51,7 +53,7 @@ class ECS(AliyunInstance):
             self.Regions = pd.DataFrame([item.to_map() for item in regions])
             return [item.to_map() for item in regions]  # 返回原始列表字典
         except Exception as e:
-            print(f"[Error] Failed to fetch regions: {e}")
+            self._handle_fetch_error(e, method="fetch_regions_async")
             return []
 
     async def fetch_instance_info(
@@ -118,7 +120,7 @@ class ECS(AliyunInstance):
                     items = resp.body.instances.instance or []
                     return [item.to_map() for item in items]
                 except Exception as e:
-                    print(f"[Error] Failed to fetch ECS instances {batch_list} in {region_id}: {e}")
+                    self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                     return []
 
         semaphore = asyncio.Semaphore(5)
@@ -129,10 +131,16 @@ class ECS(AliyunInstance):
 
         records = []
         for res in results:
-            if isinstance(res, list):
+            if isinstance(res, CIDError):
+                if isinstance(res, ALWAYS_RAISE) or self.strict:
+                    raise res
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] batch task error: %s", res)
+            elif isinstance(res, list):
                 records.extend(res)
             elif isinstance(res, Exception):
-                print(f"[Error] Unexpected task error: {res}")
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] Unexpected task error: %s", res)
 
         return records
 
@@ -166,7 +174,7 @@ class ECS(AliyunInstance):
                 else:
                     break
             except Exception as e:
-                print(f"[Error] Failed to fetch ECS instances by name '{instance_name}' in {region_id}: {e}")
+                self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                 break
 
         return records
@@ -199,7 +207,7 @@ class ECS(AliyunInstance):
                 else:
                     break
             except Exception as e:
-                print(f"[Error] Failed to fetch ECS instances in {region_id}: {e}")
+                self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                 break
 
         return records
@@ -238,7 +246,6 @@ class ECS(AliyunInstance):
         """
         client = self._create_ecs_client(region_id)
         req = ecs_models.ModifyInstanceAttributeRequest(
-            region_id=region_id,
             instance_id=instance_id
         )
 
@@ -251,7 +258,7 @@ class ECS(AliyunInstance):
             resp = await client.modify_instance_attribute_with_options_async(req, self.runtime)
             return resp.body.success if hasattr(resp.body, 'success') else True
         except Exception as e:
-            print(f"[Error] Failed to modify instance {instance_id} in {region_id}: {e}")
+            self._handle_fetch_error(e, method="modify_instance_attribute", region_id=region_id)
             return False
 
 
@@ -303,7 +310,7 @@ class ENI(AliyunInstance):
                 else:
                     break
             except Exception as e:
-                print(f"[Error] Failed to fetch ENI info in {region_id}: {e}")
+                self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                 break
         if auto_accumulate and records:
             self._accumulate_instance_info(records, custom_field={"RegionId": region_id})
@@ -382,7 +389,7 @@ class ENI(AliyunInstance):
 
             return record
         except Exception as e:
-            print(f"[Error] Create NetworkInterface Failed in {region_id}, VSwitchId: {v_switch_id}, Error: {e}")
+            self._handle_fetch_error(e, method="create_network_interface", region_id=region_id)
             return None
 
     async def attach_network_interface(
@@ -450,7 +457,7 @@ class ENI(AliyunInstance):
 
             return record
         except Exception as e:
-            print(f"[Error] Attach NetworkInterface Failed in {region_id}, NetworkInterfaceId: {network_interface_id}, InstanceId: {instance_id}, Error: {e}")
+            self._handle_fetch_error(e, method="attach_network_interface", region_id=region_id)
             return None
 
 
@@ -516,7 +523,7 @@ class Disks(AliyunInstance):
                     break
                 req.page_number += 1
             except Exception as e:
-                print(f"[Error] Failed to fetch disks in {region_id}: {e}")
+                self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                 break
 
         if auto_accumulate and records:
@@ -537,7 +544,6 @@ class Disks(AliyunInstance):
         """
         client = self._create_ecs_client(region_id)
         req = ecs_models.CreateSnapshotRequest(
-            region_id=region_id,
             disk_id=disk_id,
             snapshot_name=snapshot_name,
             description=description,
@@ -548,7 +554,7 @@ class Disks(AliyunInstance):
             resp = await client.create_snapshot_with_options_async(req, self.runtime)
             return resp.body.to_map()
         except Exception as e:
-            print(f"[Error] Create Snapshot Failed, DiskId: {disk_id}, Error: {e}")
+            self._handle_fetch_error(e, method="create_snapshot", region_id=region_id)
             return None
 
 
@@ -619,7 +625,7 @@ class AutoSnapshotPolicy(AliyunInstance):
                     break
                 req.page_number += 1
             except Exception as e:
-                print(f"[Error] Failed to fetch auto snapshot policies in {region_id}: {e}")
+                self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                 break
 
         if auto_accumulate and records:
@@ -678,7 +684,7 @@ class AutoSnapshotPolicy(AliyunInstance):
                 else:
                     break
             except Exception as e:
-                print(f"[Error] Failed to fetch policy-disk associations in {region_id}: {e}")
+                self._handle_fetch_error(e, method="fetch_policy_disk_associations", region_id=region_id)
                 break
 
         if auto_accumulate and records:
@@ -729,7 +735,7 @@ class AutoSnapshotPolicy(AliyunInstance):
                             auto_accumulate=False  # 统一在外部累积
                         )
                 except Exception as e:
-                    print(f"[Error] Failed to fetch associations for {id_type} {id_value} in {region_id}: {e}")
+                    self._handle_fetch_error(e, method="fetch_disk_policies", region_id=region_id)
                     return []
 
         semaphore = asyncio.Semaphore(10)
@@ -742,10 +748,16 @@ class AutoSnapshotPolicy(AliyunInstance):
 
         records = []
         for res in results:
-            if isinstance(res, list):
+            if isinstance(res, CIDError):
+                if isinstance(res, ALWAYS_RAISE) or self.strict:
+                    raise res
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] batch task error: %s", res)
+            elif isinstance(res, list):
                 records.extend(res)
             elif isinstance(res, Exception):
-                print(f"[Error] Unexpected task error: {res}")
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] Unexpected task error: %s", res)
 
         df = pd.DataFrame(records)
 
@@ -811,7 +823,7 @@ class Snapshot(AliyunInstance):
                     break
                 req.page_number += 1
             except Exception as e:
-                print(f"[Error] Failed to fetch snapshots in {region_id}: {e}")
+                self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                 break
 
         if auto_accumulate and records:

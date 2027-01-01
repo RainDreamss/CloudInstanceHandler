@@ -2,9 +2,11 @@
 
 import pandas as pd
 import asyncio
+import logging
 from typing import List, Dict, Any, Optional
 
 from cloudinstancehandler.aliyun.AliyunInstance import AliyunInstance
+from cloudinstancehandler.common.exceptions import CIDError, ALWAYS_RAISE
 
 # --- 新版 Tea SDK 导入 ---
 from alibabacloud_tea_openapi import models as open_api_models
@@ -101,7 +103,7 @@ class SLB(AliyunInstance):
                     items = resp.body.load_balancers.load_balancer or []
                     return [item.to_map() for item in items]
                 except Exception as e:
-                    print(f"[Warn] Failed to fetch SLB instances {batch_list} in {region_id}: {e}")
+                    self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                     return []
 
         semaphore = asyncio.Semaphore(5)
@@ -112,10 +114,16 @@ class SLB(AliyunInstance):
 
         records = []
         for res in results:
-            if isinstance(res, list):
+            if isinstance(res, CIDError):
+                if isinstance(res, ALWAYS_RAISE) or self.strict:
+                    raise res
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] batch task error: %s", res)
+            elif isinstance(res, list):
                 records.extend(res)
             elif isinstance(res, Exception):
-                print(f"[Error] Unexpected task error: {res}")
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] Unexpected task error: %s", res)
 
         if auto_accumulate and records:
             self._accumulate_instance_info(records)
@@ -154,7 +162,7 @@ class SLB(AliyunInstance):
 
                 req.page_number += 1
             except Exception as e:
-                print(f"[Error] Failed to fetch SLB instances in {region_id}: {e}")
+                self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                 break
 
         if auto_accumulate and records:

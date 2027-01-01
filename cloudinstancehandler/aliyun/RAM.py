@@ -50,6 +50,8 @@ class RAM(AliyunInstance):
             error_code = getattr(error, 'code', None)
             if error_code == "EntityNotExist.User":
                 return None
+            # 统一错误策略：参数级/服务未开通恒上抛；其余记日志后保留原重抛语义（strict 时上抛 CID*）
+            self._handle_fetch_error(error, method="fetch_user_async")
             raise
         
     async def fetch_users_batch_async(self, user_names: List[str], limit: int = 10) -> List[dict]:

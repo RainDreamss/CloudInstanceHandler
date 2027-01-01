@@ -2,9 +2,11 @@
 
 import pandas as pd
 import asyncio
+import logging
 from typing import List, Dict, Any, Optional
 
 from cloudinstancehandler.aliyun.AliyunInstance import AliyunInstance
+from cloudinstancehandler.common.exceptions import CIDError, ALWAYS_RAISE
 
 # --- 新版 Tea SDK 导入 ---
 from alibabacloud_tea_openapi import models as open_api_models
@@ -97,10 +99,8 @@ class NGW(AliyunInstance):
                     items = resp.body.nat_gateways.nat_gateway or []
                     return [item.to_map() for item in items]
                 except Exception as e:
-                    # 参数级错误立即上抛，避免被吞成"恒为空/假404"（同 CBWP region_id 漏传教训）
-                    if "MissingParameter" in str(e) or "InvalidParameter" in str(e):
-                        raise
-                    print(f"[Error] Failed to fetch NGW {nat_gateway_id} in {region_id}: {e}")
+                    # 统一错误策略：参数级/服务未开通恒上抛；其余记日志容错返回空批次（strict 时上抛）
+                    self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                     return []
 
         semaphore = asyncio.Semaphore(5)
@@ -110,10 +110,16 @@ class NGW(AliyunInstance):
 
         records = []
         for res in results:
-            if isinstance(res, list):
+            if isinstance(res, CIDError):
+                if isinstance(res, ALWAYS_RAISE) or self.strict:
+                    raise res
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] batch task error: %s", res)
+            elif isinstance(res, list):
                 records.extend(res)
             elif isinstance(res, Exception):
-                print(f"[Error] Unexpected task error: {res}")
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] Unexpected task error: %s", res)
 
         if auto_accumulate and records:
             self._accumulate_instance_info(records)
@@ -155,10 +161,7 @@ class NGW(AliyunInstance):
 
                 req.page_number += 1
             except Exception as e:
-                # 参数级错误立即上抛，避免被吞成"恒为空"（同 CBWP region_id 漏传教训）
-                if "MissingParameter" in str(e) or "InvalidParameter" in str(e):
-                    raise
-                print(f"[Error] Failed to fetch NGW instances in {region_id}: {e}")
+                self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                 break
 
         if auto_accumulate and records:
