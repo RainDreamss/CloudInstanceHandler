@@ -80,7 +80,9 @@ class VolcInstance(BasicDataFrame):
             time_range: 时间范围字典（使用 get_time_range 生成）
             period: 统计周期，统一为秒字符串（默认 "300"，内部自动转换为火山云 "5m" 风格；带单位写法如 "1m" 原样透传）
             region_id: 地域ID
-            dimensions_df: 自定义多维度数据表（暂不支持，传入将抛 NotImplementedError，见 TODO「多维度查询支持」）
+            dimensions_df: 自定义多维度数据表（DataFrame，每行一个维度组合，列名=维度名，
+                对齐华为云/阿里云语义）；缺省时按 instance_ids + self.dimension_name 构造单维度。
+                多维度场景建议显式传 group_by（默认维度列可能不在结果表中）
             page_size: 每批次查询数量（火山云并发受 Semaphore(10) 控制）
             field_name: 原始数据中用于统计的数值列名（火山云返回列固定为 'value'）；None/空 → 跳过统计
             statistics_approach: 统计方法列表。统一契约（四云一致）：
@@ -95,9 +97,14 @@ class VolcInstance(BasicDataFrame):
         Returns:
             pd.DataFrame: 指标数据（原始点或聚合统计结果）
         """
-        # 多维度查询暂未实现（预留，见 BasicDataFrame 多维度桩与 TODO）
+        # 构造维度数据：优先 dimensions_df（多维度，每行一个维度组合，对齐华为/阿里），
+        # 否则按 instance_ids 单维度
         if dimensions_df is not None and not dimensions_df.empty:
-            raise NotImplementedError("火山云多维度查询（dimensions_df）暂未实现，见 TODO.md「多维度查询支持」")
+            dimension_records = dimensions_df.to_dict(orient='records')
+        elif instance_ids is not None:
+            dimension_records = [{self.dimension_name: instance_id} for instance_id in instance_ids]
+        else:
+            raise ValueError("Either dimensions_df or instance_ids must be provided.")
 
         # 'raw' 为老写法：入口层翻译为跳过统计，不进 statistic_metric_data 的合法集合
         if statistics_approach and 'raw' in statistics_approach:
@@ -120,22 +127,22 @@ class VolcInstance(BasicDataFrame):
         # 火山云SDK不支持原生async，使用run_in_executor包装
         loop = asyncio.get_running_loop()
 
-        async def _fetch_batch(batch_ids: List[str], sem: asyncio.Semaphore) -> pd.DataFrame:
+        async def _fetch_batch(batch_records: List[Dict[str, Any]], sem: asyncio.Semaphore) -> pd.DataFrame:
             async with sem:
                 def sync_fetch():
                     try:
-                        instances = []
-                        for instance_id in batch_ids:
-                            instances.append(
-                                volcenginesdkvolcobserve.InstanceForGetMetricDataInput(
-                                    dimensions=[
-                                        volcenginesdkvolcobserve.DimensionForGetMetricDataInput(
-                                            name=self.dimension_name,
-                                            value=instance_id,
-                                        )
-                                    ]
-                                )
+                        instances = [
+                            volcenginesdkvolcobserve.InstanceForGetMetricDataInput(
+                                dimensions=[
+                                    volcenginesdkvolcobserve.DimensionForGetMetricDataInput(
+                                        name=str(name),
+                                        value=str(value),
+                                    )
+                                    for name, value in record.items()
+                                ]
                             )
+                            for record in batch_records
+                        ]
 
                         configuration = self._create_configuration(region_id)
                         api_instance = volcenginesdkvolcobserve.VOLCOBSERVEApi(
@@ -172,7 +179,7 @@ class VolcInstance(BasicDataFrame):
 
         # 并发查询
         semaphore = asyncio.Semaphore(10)
-        batches = [instance_ids[i:i+page_size] for i in range(0, len(instance_ids), page_size)]
+        batches = [dimension_records[i:i+page_size] for i in range(0, len(dimension_records), page_size)]
         tasks = [_fetch_batch(batch, semaphore) for batch in batches]
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
