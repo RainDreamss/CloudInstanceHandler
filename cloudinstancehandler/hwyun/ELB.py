@@ -97,9 +97,7 @@ class ELB(HwyunInstance):
                             has_more = False
 
         except exceptions.ClientRequestException as e:
-            print(f"[Error] Failed to fetch ELB info in {region_id}: Request id: {e.request_id}\n"
-                  f"Status code: {e.status_code}, error code: {e.error_code}\n"
-                  f"Error message: {e.error_msg}")
+            self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
 
         if auto_accumulate and raw_records:
             self._accumulate_instance_info(raw_records)

@@ -38,9 +38,7 @@ class IAM(HwyunInstance):
             response_json = client.keystone_list_regions(request).to_json_object()
             raw_records = response_json.get('regions', [])
         except exceptions.ClientRequestException as e:
-            print(f"[Error] Failed to fetch IAM regions: Request id: {e.request_id}\n"
-                  f"Status code: {e.status_code}, error code: {e.error_code}\n"
-                  f"Error message: {e.error_msg}")
+            self._handle_fetch_error(e, method="fetch_regions", region_id="cn-north-4")
 
         self.regions = pd.DataFrame(raw_records)
         return raw_records
@@ -112,9 +110,7 @@ class IAM(HwyunInstance):
             raw_records = response_json.get('users', [])
 
         except exceptions.ClientRequestException as e:
-            print(f"[Error] Failed to fetch IAM users: Request id: {e.request_id}\n"
-                  f"Status code: {e.status_code}, error code: {e.error_code}\n"
-                  f"Error message: {e.error_msg}")
+            self._handle_fetch_error(e, method="fetch_instance_info", region_id="cn-north-4")
 
         if auto_accumulate and raw_records:
             self._accumulate_instance_info(raw_records)
@@ -148,9 +144,7 @@ class IAM(HwyunInstance):
             raw_records = response_json.get('projects', [])
 
         except exceptions.ClientRequestException as e:
-            print(f"[Error] Failed to fetch projects: Request id: {e.request_id}\n"
-                  f"Status code: {e.status_code}, error code: {e.error_code}\n"
-                  f"Error message: {e.error_msg}")
+            self._handle_fetch_error(e, method="fetch_projects", region_id="cn-north-4")
 
         # 将项目列表保存到 self.projects
         if raw_records:
@@ -198,7 +192,7 @@ class IAM(HwyunInstance):
                         return users[0]  # 返回第一个用户（精确匹配，应该只有一个）
                     return None
                 except Exception as e:
-                    print(f"[Error] Failed to fetch user {name}: {e}")
+                    self._handle_fetch_error(e, method="fetch_users_batch_async", region_id="cn-north-4")
                     return None
 
         # 创建所有并发任务
@@ -213,7 +207,7 @@ class IAM(HwyunInstance):
             if isinstance(result, dict):
                 raw_records.append(result)
             elif isinstance(result, Exception):
-                print(f"[Error] Fetch task failed: {result}")
+                self._handle_fetch_error(result, method="fetch_users_batch_async", region_id="cn-north-4")
 
         if auto_accumulate and raw_records:
             self._accumulate_instance_info(raw_records)

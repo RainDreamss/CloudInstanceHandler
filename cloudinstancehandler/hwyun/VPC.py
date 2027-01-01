@@ -143,9 +143,7 @@ class GEIP(HwyunInstance):
                         has_more = False
 
         except exceptions.ClientRequestException as e:
-            print(f"[Error] Failed to fetch GEIP info: Request id: {e.request_id}\n"
-                  f"Status code: {e.status_code}, error code: {e.error_code}\n"
-                  f"Error message: {e.error_msg}")
+            self._handle_fetch_error(e, method="fetch_instance_info", region_id="cn-north-4")
 
         if auto_accumulate and raw_records:
             self._accumulate_instance_info(raw_records)
@@ -235,6 +233,7 @@ class GEIP(HwyunInstance):
             if not port_df.empty:
                 port_ids = port_df["associate_instance_id"].dropna().unique().tolist()
                 port_handler = PORT(self.access_key, self.secret_key)
+                port_handler.strict = self.strict  # strict 模式继承到内部子查询
                 df_port_result = port_handler.fetch_instance_info(
                     region_id=region_id,
                     instance_ids=port_ids,
@@ -286,6 +285,7 @@ class GEIP(HwyunInstance):
             ]['target_instance_id'].unique().tolist()
             if ecs_targets:
                 ecs_handler = ECS(self.access_key, self.secret_key)
+                ecs_handler.strict = self.strict
                 ecs_info = ecs_handler.query_ins_info(
                     region_id=region_id,
                     instance_ids=ecs_targets,
@@ -301,6 +301,7 @@ class GEIP(HwyunInstance):
             ]['target_instance_id'].unique().tolist()
             if elb_targets:
                 elb_handler = ELB(self.access_key, self.secret_key)
+                elb_handler.strict = self.strict
                 elb_info = elb_handler.fetch_instance_info(
                     region_id=region_id,
                     instance_ids=elb_targets,
@@ -545,9 +546,7 @@ class GBWP(HwyunInstance):
                         has_more = False
 
         except exceptions.ClientRequestException as e:
-            print(f"[Error] Failed to fetch GBWP info: Request id: {e.request_id}\n"
-                  f"Status code: {e.status_code}, error code: {e.error_code}\n"
-                  f"Error message: {e.error_msg}")
+            self._handle_fetch_error(e, method="fetch_instance_info", region_id="cn-north-4")
 
         if auto_accumulate and raw_records:
             self._accumulate_instance_info(raw_records)
@@ -663,10 +662,10 @@ class PORT(HwyunInstance):
                     # pprint(response_json)
                     return port
                 except exceptions.ClientRequestException as e:
-                    print(f"[Warn] Failed to fetch PORT {port_id} in {region_id}: {e}")
+                    self._handle_fetch_error(e, method="fetch_instance_info_async", region_id=region_id)
                     return None
                 except Exception as e:
-                    print(f"[Error] Unexpected error fetching PORT {port_id}: {e}")
+                    self._handle_fetch_error(e, method="fetch_instance_info_async", region_id=region_id)
                     return None
 
         # 创建所有并发任务
@@ -681,7 +680,7 @@ class PORT(HwyunInstance):
             if isinstance(result, dict):
                 raw_records.append(result)
             elif isinstance(result, Exception):
-                print(f"[Error] Fetch task failed: {result}")
+                self._handle_fetch_error(result, method="fetch_instance_info_async", region_id=region_id)
 
         if auto_accumulate and raw_records:
             self._accumulate_instance_info(raw_records)

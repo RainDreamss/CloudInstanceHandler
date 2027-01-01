@@ -184,12 +184,11 @@ class HwyunInstance(BasicDataFrame):
                             raw_data_points.append(data_point_with_dims)
 
                 except exceptions.ClientRequestException as e:
-                    print(f"[Error] Request id: {e.request_id}\n"
-                          f"Status code: {e.status_code}, error code: {e.error_code}\n"
-                          f"Error message: {e.error_msg}")
-                    # 时间窗推进后再 continue，避免原实现中出错窗口被跳过后 start 不更新的问题
+                    # 先推进时间窗再继续：统一策略助手容错返回后必须前进，
+                    # 避免出错窗口被无限重试（2.0.0 修复的缺陷，勿改为出错处重试当前窗口）
                     current_start_timestamp = current_end_timestamp
                     current_query_times += 1
+                    self._handle_fetch_error(e, method="fetch_metric_data", region_id=region_id)
                     continue
 
                 current_start_timestamp = current_end_timestamp

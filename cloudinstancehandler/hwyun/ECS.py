@@ -73,9 +73,7 @@ class ECS(HwyunInstance):
                 servers = response_json.get('servers', [])
                 raw_records.extend(servers)
         except exceptions.ClientRequestException as e:
-            print(f"[Error] Failed to query ECS info in {region_id}: Request id: {e.request_id}\n"
-                  f"Status code: {e.status_code}, error code: {e.error_code}\n"
-                  f"Error message: {e.error_msg}")
+            self._handle_fetch_error(e, method="query_ins_info", region_id=region_id)
 
         if auto_accumulate and raw_records:
             self._accumulate_instance_info(raw_records)
@@ -126,9 +124,7 @@ class ECS(HwyunInstance):
                 if 'flavor' in record and 'id' in record['flavor']:
                     record['spec_id'] = record['flavor']['id']
         except exceptions.ClientRequestException as e:
-            print(f"[Error] Failed to fetch ECS info in {region_id}: Request id: {e.request_id}\n"
-                  f"Status code: {e.status_code}, error code: {e.error_code}\n"
-                  f"Error message: {e.error_msg}")
+            self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
 
         if auto_accumulate and raw_records:
             self._accumulate_instance_info(raw_records)
@@ -161,9 +157,7 @@ class ECS(HwyunInstance):
             self.specification_data = df_data
             return df_data
         except exceptions.ClientRequestException as e:
-            print(f"[Error] Failed to get spec data: Request id: {e.request_id}\n"
-                  f"Status code: {e.status_code}, error code: {e.error_code}\n"
-                  f"Error message: {e.error_msg}")
+            self._handle_fetch_error(e, method="get_spec_data", region_id="cn-south-1")
             return pd.DataFrame()
 
     def get_ecs_spec(self, field_list: Optional[List[str]] = None) -> pd.DataFrame:
