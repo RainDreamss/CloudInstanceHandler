@@ -8,19 +8,17 @@ from cloudinstancehandler.common.deprecated import deprecated_alias, remap_legac
 from alibabacloud_tea_util import models as util_models
 from alibabacloud_tea_util.client import Client as UtilClient
 
-from aliyunsdkcore.client import AcsClient
-from aliyunsdkcore.auth.credentials import AccessKeyCredential
-from aliyunsdkcms.request.v20190101.DescribeMetricDataRequest import DescribeMetricDataRequest
-from aliyunsdkcms.request.v20190101.DescribeMetricLastRequest import DescribeMetricLastRequest
-from aliyunsdkcms.request.v20190101.DescribeMetricListRequest import DescribeMetricListRequest
+from alibabacloud_tea_openapi import models as open_api_models
+from alibabacloud_cms20190101.client import Client as CmsClient
+from alibabacloud_cms20190101 import models as cms_models
 
 class AliyunInstance(BasicDataFrame):
+    """阿里云基类。指标查询已迁 Tea 系 alibabacloud_cms20190101（老 aliyun-python-sdk-core/cms 已弃用移除）：
+    方法签名、同步性质、批次切分、返回结构与老实现保持一致，调用方无感。"""
+
     def __init__(self,access_key,secret_key)-> None:
         super().__init__()
-        # 兼容性保留，后期版本也许会移除self.credentials，当有实际请求时再传入self.access_key,self.secret_key来构建credentials。
-        # 存疑：在编写华为侧模块时貌似遇到过credential构造后具有有效期的问题。这点再阿里云中待考证。
         self.instance_type = self.__class__.__name__
-        self.credentials = AccessKeyCredential(access_key, secret_key)
         self.access_key = access_key
         self.secret_key = secret_key
         self.namespace:str = None
@@ -29,6 +27,16 @@ class AliyunInstance(BasicDataFrame):
         self.dimension_name:str = 'instanceId'
         self.csp_name = 'Aliyun'
         self.runtime = util_models.RuntimeOptions()
+
+    def _create_cms_client(self, region_id: str) -> CmsClient:
+        """创建 CMS Tea 客户端（endpoint 按接入地域拼装，同 aliyun/CMS.py 模式；
+        老 AcsClient 按 region 自动解析 endpoint，Tea 需显式指定）"""
+        config = open_api_models.Config(
+            access_key_id=self.access_key,
+            access_key_secret=self.secret_key,
+            endpoint=f"metrics.{region_id}.aliyuncs.com",
+        )
+        return CmsClient(config)
 
     def fetch_metric_data(self,instance_ids:list,metric_name:str,time_range:dict,period:str='300',region_id:str='cn-hangzhou',dimensions_df:pd.DataFrame=None,page_size:int=50,field_name='Maximum',statistics_approach:list=None,group_by=None,rename_field_name=None,sleep_time=0) -> pd.DataFrame:
         """
@@ -84,21 +92,22 @@ class AliyunInstance(BasicDataFrame):
         else:
             raise ValueError("Either dimensions_df or instance_ids must be provided.")
 
-        client = AcsClient(region_id=region_id, credential=self.credentials)
-        request = DescribeMetricListRequest()
-        request.set_accept_format('json')
-        request.set_Namespace(self.namespace)
-        request.set_MetricName(metric_name)
-        request.set_Period(period)
-        request.set_StartTime(time_range["start_timestring"])
-        request.set_EndTime(time_range["end_timestring"])
+        client = self._create_cms_client(region_id)
+        request = cms_models.DescribeMetricListRequest(
+            namespace=self.namespace,
+            metric_name=metric_name,
+            period=period,
+            start_time=time_range["start_timestring"],
+            end_time=time_range["end_timestring"],
+        )
         json_data = []
         # Todo: 需要记录日志或者报错
         for idx in range(0, len(dimensions_list),page_size):
             batch_dimensions_list = dimensions_list[idx:idx+page_size]
-            request.set_Dimensions(batch_dimensions_list)
-            response_json = json.loads(client.do_action_with_exception(request))
-            data_clip = json.loads(response_json.get('Datapoints', '[]'))
+            # Tea 模型 dimensions 为 JSON 字符串（老 SDK set_Dimensions(list) 内部自动序列化，线上格式一致）
+            request.dimensions = json.dumps(batch_dimensions_list)
+            response = client.describe_metric_list_with_options(request, self.runtime)
+            data_clip = json.loads(response.body.datapoints or '[]')
             json_data.extend(data_clip)
             time.sleep(sleep_time)
 
@@ -155,26 +164,25 @@ class AliyunInstance(BasicDataFrame):
         else:
             raise ValueError("Either dimensions_df or instance_ids must be provided.")
 
-        client = AcsClient(region_id=region_id, credential=self.credentials)
-        request = DescribeMetricDataRequest()
-        request.set_accept_format('json')
-        request.set_Namespace(self.namespace)
-        request.set_MetricName(metric_name)
-        request.set_Period(period)
-        request.set_StartTime(time_range["start_timestring"])
-        request.set_EndTime(time_range["end_timestring"])
+        client = self._create_cms_client(region_id)
+        request = cms_models.DescribeMetricDataRequest(
+            namespace=self.namespace,
+            metric_name=metric_name,
+            period=period,
+            start_time=time_range["start_timestring"],
+            end_time=time_range["end_timestring"],
+        )
         if express is None:
-            request.set_Express(f'{{"groupby":[{self.dimension_name},"timestamp"]}}')
-        # request.set_Length('1440')
+            # 默认 express 原样保留老实现写法（dimension_name 不带引号的怪癖 API 容忍，改动会引入行为差异）
+            request.express = f'{{"groupby":[{self.dimension_name},"timestamp"]}}'
         # 阿里云接口最新不止支持到1440，后续有需求再编写分页查询，参考 generate_timestamps()
-        # print(time_range['start_timestamp'])
 
         json_data = []
         for idx in range(0, len(dimensions_list),page_size):
             batch_dimensions_list = dimensions_list[idx:idx+page_size]
-            request.set_Dimensions(batch_dimensions_list)
-            response_json = json.loads(client.do_action_with_exception(request))
-            data_clip = json.loads(response_json.get('Datapoints', '[]'))
+            request.dimensions = json.dumps(batch_dimensions_list)
+            response = client.describe_metric_data_with_options(request, self.runtime)
+            data_clip = json.loads(response.body.datapoints or '[]')
             json_data.extend(data_clip)
             time.sleep(sleep_time)
 
@@ -197,18 +205,17 @@ class AliyunInstance(BasicDataFrame):
         """
         if rename_field_name is None:
             rename_field_name = metric_name
-        client = AcsClient(region_id=region_id, credential=self.credentials)
-        # request = DescribeMetricListRequest()
-        request = DescribeMetricLastRequest()
-        request.set_accept_format('json')
-        request.set_Namespace(self.namespace)
-        request.set_MetricName(metric_name)
-        request.set_Period(period)
-        request.set_StartTime(time_range["start_timestring"])
-        request.set_EndTime(time_range["end_timestring"])
+        client = self._create_cms_client(region_id)
+        request = cms_models.DescribeMetricLastRequest(
+            namespace=self.namespace,
+            metric_name=metric_name,
+            period=period,
+            start_time=time_range["start_timestring"],
+            end_time=time_range["end_timestring"],
+            length="1000",
+        )
         if express is None:
-            request.set_Express(f'{{"groupby":[{self.dimension_name},"timestamp"]}}')
-        request.set_Length("1000")
+            request.express = f'{{"groupby":[{self.dimension_name},"timestamp"]}}'
 
         if dimensions_df is not None and not dimensions_df.empty:
             dimensions_list = dimensions_df.to_dict(orient='records')
@@ -220,23 +227,24 @@ class AliyunInstance(BasicDataFrame):
             raise ValueError("Either dimensions_df or instance_ids must be provided.")
 
         json_data = []
-        request.set_Dimensions(dimensions_list)
-        response = client.do_action_with_exception(request)
-        response_json = json.loads(response)
-        if response_json['Success']:
-            data_clip = json.loads(response_json.get('Datapoints', '[]'))
+        request.dimensions = json.dumps(dimensions_list)
+        response = client.describe_metric_last_with_options(request, self.runtime)
+        body = response.body
+        # Tea from_map 不做类型转换，Success 可能为 bool 或 str（与 CMS Code '200' 同根因），str 兼容判断
+        if str(body.success).lower() == 'true':
+            data_clip = json.loads(body.datapoints or '[]')
             json_data.extend(data_clip)
-            NextToken = response_json.get("NextToken")
-            while(NextToken):
-                # 修复：每轮必须携带 NextToken 重新发起请求，并从新响应中刷新 NextToken，否则死循环
-                request.set_NextToken(NextToken)
-                response = client.do_action_with_exception(request)
-                response_json = json.loads(response)
-                data_clip = json.loads(response_json.get('Datapoints', '[]'))
+            next_token = body.next_token
+            while next_token:
+                # 每轮必须携带 NextToken 重新发起请求，并从新响应中刷新 NextToken，否则死循环
+                request.next_token = next_token
+                response = client.describe_metric_last_with_options(request, self.runtime)
+                body = response.body
+                data_clip = json.loads(body.datapoints or '[]')
                 json_data.extend(data_clip)
-                NextToken = response_json.get("NextToken")
+                next_token = body.next_token
         else:
-            pprint(response)
+            pprint(body.to_map())
             print("Failed to obtain the data point! Return a empty dataframe!")
         if not json_data:
             print("Not found any data for the specified instance and metric.")

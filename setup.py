@@ -25,8 +25,6 @@ setup(
         "volcengine-python-sdk",
         "huaweicloudsdkall",
         # 阿里云官方只提供按产品分发（无完整包），按 CIH 实际 import 列出：
-        "aliyun-python-sdk-core",          # 老一代 SDK 核心（AcsClient）
-        "aliyun-python-sdk-cms",           # 老一代云监控（CMS 指标查询）
         "alibabacloud_credentials",        # 新一代 Tea SDK 公共依赖（CIH 直接 import）
         "alibabacloud_tea_openapi",
         "alibabacloud_tea_util",
@@ -36,7 +34,7 @@ setup(
         "alibabacloud_ram20150501",
         "alibabacloud_antiddos_public20170518",
         "alibabacloud_resourcecenter20221201",  # 资源中心（账号级资源清单，SearchResources/GetResourceCounts）
-        "alibabacloud_cms20190101",             # 新一代 Tea 云监控（告警规则 DescribeMetricRuleList；老 aliyun-python-sdk-cms 待基类迁移后移除）
+        "alibabacloud_cms20190101",             # 新一代 Tea 云监控（基类指标查询 + 告警规则 DescribeMetricRuleList；老一代 aliyun-python-sdk-core/cms 已移除）
     ],
     extras_require={
         "dev": ["pytest", "pytest-asyncio", "python-dotenv"],
