@@ -8,6 +8,7 @@ import pytest
 import pandas as pd
 
 from cloudinstancehandler.hwyun.RMS import RMS
+from cloudinstancehandler.common.exceptions import CIDParameterError
 from huaweicloudsdkcore.exceptions.exceptions import ClientRequestException, SdkError
 
 FAKE_AK, FAKE_SK = "TEST_FAKE_AK", "TEST_FAKE_SK"
@@ -126,7 +127,7 @@ def test_400_raises(monkeypatch):
     err = ClientRequestException(400, SdkError("req-test", "RMS.0001", "bad param"))
     client, _ = make_fake_client(summary_error=err)
     monkeypatch.setattr(rms, "_create_client", lambda region_id="cn-north-4": client)
-    with pytest.raises(ClientRequestException):
+    with pytest.raises(CIDParameterError):  # 统一错误策略：参数级包装为 CID*（__cause__ 保留原异常）
         rms.fetch_resources_summary()
 
 

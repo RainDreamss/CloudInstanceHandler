@@ -11,8 +11,8 @@
 
 注意：
 - RMS 为全局服务：GlobalCredentials + 固定接入地域（默认 cn-north-4），资源记录自带 region 字段
-- 参数级错误（HTTP 400）立即上抛；其余错误（权限/网络等）打印 [Error] 容错返回已收集部分
-  （对齐 2.0.1+ 吞异常策略；老实现出错时会丢弃已分页收集的数据，现改为保留）
+- 错误处理走统一策略助手 _handle_fetch_error（参数级/服务未开通恒上抛；其余类别 strict=True
+  上抛、默认记日志容错返回已收集部分；老实现出错时会丢弃已分页收集的数据，现改为保留）
 """
 import time
 from typing import Any, Dict, List, Optional
@@ -81,11 +81,7 @@ class RMS(HwyunInstance):
                         row['provider_type'] = f"{provider_name}.{type_name}"
                         rows.append(row)
         except exceptions.ClientRequestException as e:
-            if e.status_code == 400:
-                raise
-            print(f"[Error] Failed to collect RMS resources summary: Request id: {e.request_id}\n"
-                  f"Status code: {e.status_code}, error code: {e.error_code}\n"
-                  f"Error message: {e.error_msg}")
+            self._handle_fetch_error(e, method="fetch_resources_summary", region_id=region_id)
         self.resources_summary = pd.DataFrame(rows)
         return self.resources_summary
 
@@ -128,11 +124,7 @@ class RMS(HwyunInstance):
                 raw_records.extend(response_json.get('resources') or [])
                 next_marker = (response_json.get('page_info') or {}).get('next_marker')
         except exceptions.ClientRequestException as e:
-            if e.status_code == 400:
-                raise
-            print(f"[Error] Failed to list RMS resources ({provider}.{resource_type}): Request id: {e.request_id}\n"
-                  f"Status code: {e.status_code}, error code: {e.error_code}\n"
-                  f"Error message: {e.error_msg}")
+            self._handle_fetch_error(e, method="fetch_resources_by_type", region_id=region_id)
         if auto_accumulate and raw_records:
             self._accumulate_instance_info(raw_records)
         return raw_records

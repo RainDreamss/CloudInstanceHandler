@@ -139,10 +139,7 @@ class Resource(TencentCloudInstance):
                 resp = await client.SearchResources(req)
                 resp_dict = json.loads(resp.to_json_string())
             except TencentCloudSDKException as e:
-                if self._is_param_error(e):
-                    raise
-                print(f"[Error] SearchResources failed (page {pages_fetched + 1}): "
-                      f"code: {e.code}, message: {e.message}, requestId: {e.requestId}")
+                self._handle_fetch_error(e, method="fetch_instance_info")
                 break
 
             raw_records.extend(resp_dict.get("Resources") or [])
@@ -198,9 +195,3 @@ class Resource(TencentCloudInstance):
             .sort_values("count", ascending=False, ignore_index=True)
         )
         return counts
-
-    @staticmethod
-    def _is_param_error(e: TencentCloudSDKException) -> bool:
-        """参数级错误判定：e.code 以 MissingParameter / InvalidParameter 开头立即上抛"""
-        code = getattr(e, "code", "") or ""
-        return code.startswith("MissingParameter") or code.startswith("InvalidParameter")

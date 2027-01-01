@@ -4,7 +4,7 @@ import os
 import pandas as pd
 from typing import List, Dict, Any, Optional
 
-from cloudinstancehandler.common.exceptions import classify_error, ALWAYS_RAISE
+from cloudinstancehandler.common.exceptions import CIDError, classify_error, ALWAYS_RAISE
 
 # ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # DATA_DIR = os.path.join(ROOT_DIR, 'data')
@@ -135,11 +135,22 @@ class BasicDataFrame():
         record.cid_context；下游既有 logging 体系经层级传播接收，未配置时 WARNING+ 经
         logging.lastResort 输出 stderr（老 print 的可见性不丢）。
         """
-        info = self._extract_sdk_error(e)
-        cls = classify_error(info["status"], info["code"], info["message"])
-        exc = cls(str(e), cloud=self.csp_name, module=self.instance_type, method=method,
-                  region_id=region_id, code=info["code"], request_id=info["request_id"], original=e)
+        if isinstance(e, CIDError):
+            # 已是结构化异常（如业务码守卫自构造的 CIDBusinessError）：复用类型与上下文，补齐调用位点信息
+            info = {"status": None, "code": e.code, "message": e.message, "request_id": e.request_id}
+            exc = e
+            exc.cloud = exc.cloud or self.csp_name
+            exc.module = exc.module or self.instance_type
+            exc.method = exc.method or method
+            exc.region_id = exc.region_id or region_id
+        else:
+            info = self._extract_sdk_error(e)
+            cls = classify_error(info["status"], info["code"], info["message"])
+            exc = cls(str(e), cloud=self.csp_name, module=self.instance_type, method=method,
+                      region_id=region_id, code=info["code"], request_id=info["request_id"], original=e)
         if isinstance(exc, ALWAYS_RAISE) or self.strict:
+            if exc is e:
+                raise exc
             raise exc from e
         logger = logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}")
         logger.warning("[Error] %s failed: code=%s, message=%s, requestId=%s",

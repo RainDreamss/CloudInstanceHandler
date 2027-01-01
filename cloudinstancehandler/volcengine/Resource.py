@@ -115,9 +115,8 @@ class Resource(VolcInstance):
             try:
                 response = await asyncio.to_thread(api_instance.search_resources, search_request)
             except ApiException as e:
-                if getattr(e, "status", None) == 400:
-                    raise  # 参数级错误立即上抛（对齐 2.0.1+ 吞异常策略）
-                print(f"[Error] SearchResources failed: {e}")
+                # 参数级/服务未开通（ServiceNotEnabled）恒上抛；其余记日志容错（strict 时上抛）
+                self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                 break
             response_dict = response.to_dict()
             raw_records.extend(response_dict.get("resources") or [])
@@ -168,9 +167,7 @@ class Resource(VolcInstance):
         try:
             response = await asyncio.to_thread(api_instance.get_resource_counts, counts_request)
         except ApiException as e:
-            if getattr(e, "status", None) == 400:
-                raise
-            print(f"[Error] GetResourceCounts failed: {e}")
+            self._handle_fetch_error(e, method="fetch_resource_counts", region_id=region_id)
             return pd.DataFrame()
 
         counts = response.to_dict().get("resource_counts") or []
@@ -196,9 +193,7 @@ class Resource(VolcInstance):
             )
             return response.to_dict()
         except ApiException as e:
-            if getattr(e, "status", None) == 400:
-                raise
-            print(f"[Error] GetResourceCenterStatus failed: {e}")
+            self._handle_fetch_error(e, method="fetch_service_status", region_id=region_id)
             return {}
 
     async def enable_service(self, region_id: str = "cn-north-1") -> bool:
@@ -223,9 +218,7 @@ class Resource(VolcInstance):
             )
             return True
         except ApiException as e:
-            if getattr(e, "status", None) == 400:
-                raise
-            print(f"[Error] EnableResourceCenter failed: {e}")
+            self._handle_fetch_error(e, method="enable_service", region_id=region_id)
             return False
 
     # ==================== 老手写签名实现（保留作降级备份） ==================== #

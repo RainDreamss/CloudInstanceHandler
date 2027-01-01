@@ -8,6 +8,7 @@ import pytest
 import pandas as pd
 
 from cloudinstancehandler.hwyun.CES import CES
+from cloudinstancehandler.common.exceptions import CIDParameterError
 from huaweicloudsdkcore.exceptions.exceptions import ClientRequestException, SdkError
 
 FAKE_AK, FAKE_SK = "TEST_FAKE_AK", "TEST_FAKE_SK"
@@ -141,7 +142,7 @@ def test_400_raises_and_non_400_partial(monkeypatch):
     err400 = ClientRequestException(400, SdkError("req-test", "CES.0001", "bad param"))
     client, _ = make_fake_client(rules_error=err400)
     monkeypatch.setattr(ces, "_create_client", lambda region_id: client)
-    with pytest.raises(ClientRequestException):
+    with pytest.raises(CIDParameterError):
         ces.fetch_alarm_rules(region_id="cn-test-4")
 
     # 非 400：第一页成功后第二页报错 → 保留已收集部分

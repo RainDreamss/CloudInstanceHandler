@@ -15,8 +15,8 @@
 - 老实现的列改名约定移至 fetch_alarms_associated_resources 合并层：
   规则侧 name→alarm_name、type→alarm_app_type；资源侧 name→type_name、value→resource_id
   （resource_id 为四云统一规范列，跨云 join 键）
-- 参数级错误（HTTP 400）立即上抛；其余错误（权限/网络等）打印 [Error] 容错返回已收集部分
-  （对齐 2.0.1+ 吞异常策略）
+- 错误处理走统一策略助手 _handle_fetch_error（参数级/服务未开通恒上抛；其余类别 strict=True
+  上抛、默认记日志容错返回已收集部分）
 """
 import time
 from typing import Any, Dict, List
@@ -84,11 +84,7 @@ class CES(HwyunInstance):
                 response_json = client.list_alarm_rules(request).to_json_object()
                 raw_records.extend(response_json.get('alarms') or [])
         except exceptions.ClientRequestException as e:
-            if e.status_code == 400:
-                raise
-            print(f"[Error] Failed to list CES alarm rules ({region_id}): Request id: {e.request_id}\n"
-                  f"Status code: {e.status_code}, error code: {e.error_code}\n"
-                  f"Error message: {e.error_msg}")
+            self._handle_fetch_error(e, method="fetch_alarm_rules", region_id=region_id)
         if auto_accumulate and raw_records:
             self._accumulate_instance_info(raw_records, custom_field={"alarm_region_id": region_id})
         return raw_records
@@ -129,12 +125,7 @@ class CES(HwyunInstance):
                 response_json = client.list_alarm_rule_resources(request).to_json_object()
                 raw_data.extend(response_json.get('resources') or [])
         except exceptions.ClientRequestException as e:
-            if e.status_code == 400:
-                raise
-            print(f"[Error] Failed to list CES alarm rule resources ({region_id}/{alarm_id}): "
-                  f"Request id: {e.request_id}\n"
-                  f"Status code: {e.status_code}, error code: {e.error_code}\n"
-                  f"Error message: {e.error_msg}")
+            self._handle_fetch_error(e, method="fetch_alarm_rule_resources", region_id=region_id)
         # 嵌套列表结构（老实现无脑 flatten，平铺结构会报错；此处先判断再展开）
         if raw_data and all(isinstance(item, list) for item in raw_data):
             raw_data = [item for sublist in raw_data for item in sublist]

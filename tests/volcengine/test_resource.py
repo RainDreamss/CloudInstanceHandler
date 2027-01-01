@@ -10,6 +10,7 @@ import asyncio
 import pytest
 
 from cloudinstancehandler.volcengine.Resource import Resource
+from cloudinstancehandler.common.exceptions import CIDParameterError, CIDServerError
 import volcenginesdkresourcecenter as rc
 from volcenginesdkcore.rest import ApiException
 
@@ -145,7 +146,7 @@ def test_400_raises_non_400_keeps_partial(monkeypatch):
         def search_resources(self, request):
             raise ApiException(status=400, reason="Bad Request")
     monkeypatch.setattr(res, "_create_api_instance", lambda region_id: BadRequestApi())
-    with pytest.raises(ApiException):
+    with pytest.raises(CIDParameterError):
         asyncio.run(res.fetch_instance_info())
 
     # 非 400：第二页失败保留第一页
@@ -173,5 +174,32 @@ def test_service_status_and_enable(monkeypatch):
     # 400 上抛
     api3, _ = make_fake_api(status_error=ApiException(status=400, reason="Bad Request"))
     monkeypatch.setattr(res, "_create_api_instance", lambda region_id: api3)
-    with pytest.raises(ApiException):
+    with pytest.raises(CIDParameterError):
         asyncio.run(res.fetch_service_status())
+
+
+def test_strict_mode_raises_server_error(monkeypatch):
+    """strict=True：原本容错保留部分的 500 也上抛"""
+    res = Resource(FAKE_AK, FAKE_SK)
+    res.strict = True
+    api, _ = make_fake_api(search_error_on_call=1)  # 500
+    monkeypatch.setattr(res, "_create_api_instance", lambda region_id: api)
+    with pytest.raises(CIDServerError):
+        asyncio.run(res.fetch_instance_info())
+
+
+def test_service_not_enabled_always_raises(monkeypatch):
+    """ServiceNotEnabled 以 400 返回，但分类为服务未开通（恒上抛，非参数级）"""
+    from cloudinstancehandler.common.exceptions import CIDServiceNotEnabledError
+    res = Resource(FAKE_AK, FAKE_SK)
+
+    class NotEnabledApi:
+        def search_resources(self, request):
+            e = ApiException(status=400, reason="Bad Request")
+            e.body = ('{"ResponseMetadata":{"RequestId":"req-test",'
+                      '"Error":{"Code":"ServiceNotEnabled","Message":"not enabled"}}}')
+            raise e
+
+    monkeypatch.setattr(res, "_create_api_instance", lambda region_id: NotEnabledApi())
+    with pytest.raises(CIDServiceNotEnabledError):
+        asyncio.run(res.fetch_instance_info())

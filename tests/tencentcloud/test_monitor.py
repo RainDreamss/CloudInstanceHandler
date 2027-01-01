@@ -12,6 +12,7 @@ import pytest
 import pandas as pd
 
 from cloudinstancehandler.tencentcloud.Monitor import Monitor
+from cloudinstancehandler.common.exceptions import CIDError, CIDParameterError
 from tencentcloud.common.exception.tencent_cloud_sdk_exception import TencentCloudSDKException
 
 FAKE_AK, FAKE_SK = "TEST_FAKE_AK", "TEST_FAKE_SK"
@@ -183,7 +184,7 @@ def test_param_error_raises_other_tolerated(monkeypatch):
         binding_error=TencentCloudSDKException("MissingParameter.GroupId", "缺参", "req-test"))
     patch_clients(monkeypatch, monitor, fa, fs)
     asyncio.run(monitor.fetch_alarm_rules())
-    with pytest.raises(TencentCloudSDKException):
+    with pytest.raises(CIDParameterError):
         monitor.fetch_alarms_associated_resources()
 
     monitor2 = Monitor(FAKE_AK, FAKE_SK)
@@ -199,5 +200,21 @@ def test_param_error_raises_other_tolerated(monkeypatch):
     fa3, fs3, _ = make_fake_clients(
         policies_error=TencentCloudSDKException("InvalidParameter", "坏参", "req-test"))
     patch_clients(monkeypatch, monitor3, fa3, fs3)
-    with pytest.raises(TencentCloudSDKException):
+    with pytest.raises(CIDParameterError):
         asyncio.run(monitor3.fetch_alarm_rules())
+
+
+def test_strict_mode_raises_tolerated_category(monkeypatch):
+    """strict=True：原本容错的 InternalError 也上抛（CID* 统一通道）"""
+    policies = [policy("policy-test-011")]
+    monitor = Monitor(FAKE_AK, FAKE_SK)
+    monitor.strict = True
+    fa, fs, _ = make_fake_clients(
+        policies_pages={1: {"TotalCount": 1, "Policies": policies}},
+        binding_error=TencentCloudSDKException("InternalError", "内部错误", "req-test"))
+    patch_clients(monkeypatch, monitor, fa, fs)
+    asyncio.run(monitor.fetch_alarm_rules())
+    with pytest.raises(CIDError) as ei:
+        monitor.fetch_alarms_associated_resources()
+    assert ei.value.code == "InternalError"
+    assert ei.value.original is not None

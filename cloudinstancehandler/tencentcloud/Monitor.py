@@ -11,8 +11,8 @@ fetch_alarms_associated_resources 输出规范列 alarm_id / resource_id / scope
 - 策略为账号级，一次拉全（策略记录的 Region 字段是策略覆盖的地域数组），与华为云逐地域管理不同
 - fetch_alarm_rules 为异步（官方伴生包 monitor_client_async，同 CAM.py 的 cam_client_async 机制）；
   fetch_alarms_associated_resources 为同步方法（逐策略 N+1 同步循环，对齐 hwyun/CES.py 同名方法）
-- 错误处理：参数级错误（e.code 以 MissingParameter / InvalidParameter 开头）立即上抛；
-  其余错误打印 [Error] 后终止该分页循环，返回已收集部分（对齐 hwyun/CES.py 吞异常策略）
+- 错误处理走统一策略助手 _handle_fetch_error（参数级/服务未开通恒上抛；其余类别 strict=True
+  上抛、默认记日志后终止该分页循环，返回已收集部分）
 
 参考：https://cloud.tencent.com/document/product/248/50397
 """
@@ -64,12 +64,6 @@ class Monitor(TencentCloudInstance):
         # 中心化服务，region 传空字符串（同 CAM.py）
         client_cls = monitor_client_async.MonitorClient if use_async else monitor_client.MonitorClient
         return client_cls(cred, "", clientProfile)
-
-    @staticmethod
-    def _is_param_error(e: TencentCloudSDKException) -> bool:
-        """参数级错误判定：e.code 以 MissingParameter / InvalidParameter 开头立即上抛"""
-        code = getattr(e, "code", "") or ""
-        return code.startswith("MissingParameter") or code.startswith("InvalidParameter")
 
     @staticmethod
     def _flag(value: Any) -> bool:
@@ -133,10 +127,7 @@ class Monitor(TencentCloudInstance):
                 resp = await client.DescribeAlarmPolicies(req)
                 resp_dict = json.loads(resp.to_json_string())
             except TencentCloudSDKException as e:
-                if self._is_param_error(e):
-                    raise
-                print(f"[Error] DescribeAlarmPolicies failed (page {page_number}): "
-                      f"code: {e.code}, message: {e.message}, requestId: {e.requestId}")
+                self._handle_fetch_error(e, method="fetch_alarm_rules")
                 break
 
             policies = resp_dict.get("Policies") or []
@@ -262,11 +253,7 @@ class Monitor(TencentCloudInstance):
                 resp = client.DescribeBindingPolicyObjectList(req)
                 resp_dict = json.loads(resp.to_json_string())
             except TencentCloudSDKException as e:
-                if self._is_param_error(e):
-                    raise
-                print(f"[Error] DescribeBindingPolicyObjectList failed "
-                      f"(policy {alarm_id}, offset {offset}): "
-                      f"code: {e.code}, message: {e.message}, requestId: {e.requestId}")
+                self._handle_fetch_error(e, method="fetch_alarms_associated_resources")
                 break
 
             objects = resp_dict.get("List") or []

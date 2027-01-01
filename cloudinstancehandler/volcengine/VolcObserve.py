@@ -10,7 +10,6 @@ from cloudinstancehandler.common.deprecated import deprecated_alias
 
 import volcenginesdkcore
 import volcenginesdkvolcobserve
-from volcenginesdkcore.rest import ApiException
 
 
 class OBServer(VolcInstance):
@@ -80,11 +79,9 @@ class OBServer(VolcInstance):
                     has_next_page = False
                 else:
                     page_number += 1
-            except ApiException as e:
-                print(f"Exception when fetching observe rules: {e}\n")
-                break
             except Exception as e:
-                print(f"Unexpected error when fetching observe rules: {e}\n")
+                # 统一错误策略：参数级恒上抛（老实现为容错，2.3.0 起对齐四云策略）；其余记日志容错
+                self._handle_fetch_error(e, method="fetch_alarm_rules", region_id=region_id)
                 break
 
         if auto_accumulate and raw_records:

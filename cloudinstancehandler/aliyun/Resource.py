@@ -10,8 +10,8 @@ hwyun/RMS.py（华为云资源概览），属四云资源清单与告警规则�
 - ResourceCenter 为中心化服务，Config 显式指定统一 endpoint resourcecenter.aliyuncs.com，
   不做 regional 解析
 - 记录字段为 API 原始 PascalCase（ResourceId/ResourceName/ResourceType/RegionId 等）
-- 参数级错误（MissingParameter/InvalidParameter）立即上抛；其余错误（权限/网络/限流）
-  打印 [Error] 后终止分页循环、返回已收集部分（守卫范式照抄 aliyun/AntiDDoS.py）
+- 错误处理走统一策略助手 _handle_fetch_error（参数级/服务未开通恒上抛；其余类别 strict=True
+  上抛、默认记日志后终止分页循环、返回已收集部分）
 """
 
 import asyncio
@@ -73,12 +73,6 @@ class Resource(AliyunInstance):
         )
         return ResourceCenterClient(config)
 
-    @staticmethod
-    def _is_param_error(e: Exception) -> bool:
-        """参数级错误判定（守卫清单对齐 AntiDDoS.py）"""
-        text = str(e)
-        return "MissingParameter" in text or "InvalidParameter" in text
-
     @classmethod
     def _build_sdk_filter(cls, filter_items, model_cls):
         """
@@ -119,9 +113,7 @@ class Resource(AliyunInstance):
             resp = await client.get_resource_center_service_status_with_options_async(self.runtime)
             return resp.body.to_map() if resp.body else {}
         except Exception as e:
-            if self._is_param_error(e):
-                raise
-            print(f"[Error] Failed to get ResourceCenter service status: {e}")
+            self._handle_fetch_error(e, method="fetch_service_status")
             return {}
 
     async def enable_service(self) -> Dict[str, Any]:
@@ -144,9 +136,7 @@ class Resource(AliyunInstance):
             resp = await client.enable_resource_center_with_options_async(self.runtime)
             return resp.body.to_map() if resp.body else {}
         except Exception as e:
-            if self._is_param_error(e):
-                raise
-            print(f"[Error] Failed to enable ResourceCenter: {e}")
+            self._handle_fetch_error(e, method="enable_service")
             return {}
 
     async def fetch_resource_counts(
@@ -181,9 +171,7 @@ class Resource(AliyunInstance):
         try:
             resp = await client.get_resource_counts_with_options_async(req, self.runtime)
         except Exception as e:
-            if self._is_param_error(e):
-                raise
-            print(f"[Error] GetResourceCounts failed: {e}")
+            self._handle_fetch_error(e, method="fetch_resource_counts")
             return pd.DataFrame(columns=["count", "group_name"])
 
         counts = resp.body.resource_counts or []
@@ -255,10 +243,8 @@ class Resource(AliyunInstance):
             try:
                 resp = await client.search_resources_with_options_async(req, self.runtime)
             except Exception as e:
-                # 参数级错误立即上抛；其余错误打印后终止循环、返回已收集部分
-                if self._is_param_error(e):
-                    raise
-                print(f"[Error] SearchResources failed (page {pages_fetched + 1}): {e}")
+                # 参数级/服务未开通恒上抛；其余错误记日志后终止循环、返回已收集部分（strict 时上抛）
+                self._handle_fetch_error(e, method="fetch_instance_info")
                 break
             body = resp.body
             items = body.resources or []
@@ -298,9 +284,7 @@ class Resource(AliyunInstance):
         try:
             resp = await client.list_resource_types_with_options_async(req, self.runtime)
         except Exception as e:
-            if self._is_param_error(e):
-                raise
-            print(f"[Error] ListResourceTypes failed: {e}")
+            self._handle_fetch_error(e, method="fetch_resource_types")
             return pd.DataFrame(columns=["ResourceType", "ProductName", "ResourceTypeName"])
 
         items = resp.body.resource_types or []

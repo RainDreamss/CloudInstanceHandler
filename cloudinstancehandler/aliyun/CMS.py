@@ -10,8 +10,8 @@ fetch_alarms_associated_resources 同名同契约）、volcengine/VolcObserve.py
 - 走 Tea 新版 SDK（alibabacloud_cms20190101），不用老 aliyun-python-sdk-cms；
   fetch_alarm_rules 为 async，fetch_alarms_associated_resources 为纯 pandas 本地处理（同步）
 - endpoint 为 metrics.{region_id}.aliyuncs.com（CMS 按地域接入）
-- 参数级错误（MissingParameter/InvalidParameter）立即上抛；其余错误（权限/网络/限流）
-  打印 [Error] 后终止分页循环、返回已收集部分（守卫范式照抄 aliyun/AntiDDoS.py）
+- 错误处理走统一策略助手 _handle_fetch_error（参数级/服务未开通恒上抛；其余类别 strict=True
+  上抛、默认记日志后终止分页循环、返回已收集部分）；业务码失败经 CIDBusinessError 走同一入口
 """
 
 import asyncio
@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional
 import pandas as pd
 
 from cloudinstancehandler.aliyun.AliyunInstance import AliyunInstance
+from cloudinstancehandler.common.exceptions import CIDBusinessError
 
 # --- 新版 Tea SDK 导入 ---
 from alibabacloud_tea_openapi import models as open_api_models
@@ -52,12 +53,6 @@ class CMS(AliyunInstance):
             endpoint=f"metrics.{region_id}.aliyuncs.com",
         )
         return CmsClient(config)
-
-    @staticmethod
-    def _is_param_error(e: Exception) -> bool:
-        """参数级错误判定（守卫清单对齐 AntiDDoS.py）"""
-        text = str(e)
-        return "MissingParameter" in text or "InvalidParameter" in text
 
     async def fetch_alarm_rules(
         self,
@@ -127,16 +122,18 @@ class CMS(AliyunInstance):
             try:
                 resp = await client.describe_metric_rule_list_with_options_async(req, self.runtime)
             except Exception as e:
-                # 参数级错误立即上抛；其余错误打印后终止循环、返回已收集部分
-                if self._is_param_error(e):
-                    raise
-                print(f"[Error] DescribeMetricRuleList failed (page {page}): {e}")
+                # 参数级恒上抛；其余错误记日志后终止循环、返回已收集部分（strict 时上抛）
+                self._handle_fetch_error(e, method="fetch_alarm_rules", region_id=region_id)
                 break
             body = resp.body
             # Code 经 Tea from_map 反序列化后可能为字符串 '200'（模型注解为 int 但不转型），统一按字符串比较
             if body.success is False or (body.code is not None and str(body.code) != "200"):
-                print(f"[Error] DescribeMetricRuleList failed (page {page}): "
-                      f"code: {body.code}, message: {body.message}, requestId: {body.request_id}")
+                self._handle_fetch_error(
+                    CIDBusinessError(
+                        f"DescribeMetricRuleList business failure (page {page}): "
+                        f"code={body.code}, message={body.message}",
+                        code=str(body.code), request_id=body.request_id),
+                    method="fetch_alarm_rules", region_id=region_id)
                 break
             alarms = (body.alarms.alarm if body.alarms else None) or []
             raw_records.extend([item.to_map() for item in alarms])

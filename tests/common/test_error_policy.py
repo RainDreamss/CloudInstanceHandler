@@ -14,6 +14,20 @@ from cloudinstancehandler.common.exceptions import (
     CIDRateLimitError, CIDNetworkError, CIDServerError, CIDBusinessError,
     classify_error,
 )
+
+
+def test_cid_error_passthrough(caplog):
+    """已结构化异常（业务码守卫自构造）复用类型与上下文，不重新分类"""
+    probe = _Probe()
+    e = CIDBusinessError("business fail", code="403", request_id="req-test")
+    with caplog.at_level(logging.WARNING, logger="cid.TestCloud._Probe"):
+        assert probe._handle_fetch_error(e, method="fetch_alarm_rules", region_id="cn-test") is None
+    assert caplog.records[-1].cid_context["error_type"] == "business"
+    assert e.cloud == "TestCloud" and e.method == "fetch_alarm_rules" and e.region_id == "cn-test"
+    probe.strict = True
+    with pytest.raises(CIDBusinessError) as ei:
+        probe._handle_fetch_error(e, method="m")
+    assert ei.value is e  # 原实例直抛，不重复包装
 from cloudinstancehandler.aliyun.AliyunInstance import AliyunInstance
 from cloudinstancehandler.hwyun.HwyunInstance import HwyunInstance
 from cloudinstancehandler.tencentcloud.TencentCloudInstance import TencentCloudInstance
