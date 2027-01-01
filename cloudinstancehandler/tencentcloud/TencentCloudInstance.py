@@ -29,6 +29,15 @@ class TencentCloudInstance(BasicDataFrame):
         self.dimension_name: str = 'instanceId'
         self.csp_name = 'TencentCloud'
 
+    @staticmethod
+    def _extract_sdk_error(e: Exception) -> dict:
+        """腾讯 SDK 异常提取：TencentCloudSDKException 携带 code/message/requestId（无 HTTP 状态，
+        分类依赖错误码前缀，如 AuthFailure.* / MissingParameter.* / InternalError）"""
+        return {"status": None,
+                "code": getattr(e, "code", None),
+                "message": getattr(e, "message", None) or str(e),
+                "request_id": getattr(e, "requestId", None)}
+
     def fetch_metric_data(
         self,
         instance_ids: List[str],

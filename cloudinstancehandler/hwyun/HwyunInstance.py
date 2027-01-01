@@ -20,6 +20,15 @@ class HwyunInstance(BasicDataFrame):
         self.dimension_name:str = "id"
         self.csp_name = "HuaweiCloud"
 
+    @staticmethod
+    def _extract_sdk_error(e: Exception) -> dict:
+        """华为 SDK 异常提取：ClientRequestException/ServerResponseException
+        携带 status_code/error_code/error_msg/request_id（sdk_error 已代理为属性）"""
+        return {"status": getattr(e, "status_code", None),
+                "code": getattr(e, "error_code", None),
+                "message": getattr(e, "error_msg", None) or str(e),
+                "request_id": getattr(e, "request_id", None)}
+
     def fetch_metric_data(
         self,
         instance_ids: list,

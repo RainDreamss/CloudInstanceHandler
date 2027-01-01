@@ -1,7 +1,10 @@
 # cloudinstancehandler/common/BasicDataFrame.py
+import logging
 import os
 import pandas as pd
 from typing import List, Dict, Any, Optional
+
+from cloudinstancehandler.common.exceptions import classify_error, ALWAYS_RAISE
 
 # ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # DATA_DIR = os.path.join(ROOT_DIR, 'data')
@@ -19,7 +22,11 @@ class BasicDataFrame():
         """
         self.instance_type = self.__class__.__name__
         self.identification_str = "CIH"
-        self.csp_name = None 
+        self.csp_name = None
+        # 错误上报严格模式：False（默认）容错类错误记录日志后返回已收集部分（老契约不变）；
+        # True 时容错类错误也包装为 CID* 异常上抛（平台异步任务建议开启，失败显式进任务状态机）。
+        # 参数级/服务未开通错误与 strict 无关，恒上抛。
+        self.strict = False
         self.data_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'data')
         self.instance_info:pd.DataFrame = pd.DataFrame() 
         self.instance_data:pd.DataFrame = pd.DataFrame()
@@ -102,6 +109,43 @@ class BasicDataFrame():
     
     # 对时序数据进行统计(单个字段数据，后期可以考虑多字段fields)
     # statistics_approach 合法集合的唯一权威：['last', 'max', 'min', 'avg', 'max_95', 'sum', 'all']，非法值抛 ValueError
+    # ==================== 统一错误策略（错误上报统一化 common 层） ==================== #
+    # fetch 方法 except 位点的单一执行点：分类/strict 判定/日志只在这一处实现，
+    # 各云 SDK 差异由各云基类覆写 _extract_sdk_error 收敛（新增产品模块零错误处理代码）。
+
+    @staticmethod
+    def _extract_sdk_error(e: Exception) -> Dict[str, Any]:
+        """通用 SDK 异常提取（兜底）：返回 {status, code, message, request_id}。
+        各云基类按自家 SDK 异常形态覆写（Tea/华为/腾讯/火山）。"""
+        status = getattr(e, "status", None)
+        if status is None:
+            status = getattr(e, "status_code", None)
+        if status is None:
+            status = getattr(e, "statusCode", None)
+        code = getattr(e, "code", None) or getattr(e, "error_code", None)
+        message = getattr(e, "message", None) or getattr(e, "error_msg", None) or str(e)
+        request_id = getattr(e, "request_id", None) or getattr(e, "requestId", None)
+        return {"status": status, "code": code, "message": message, "request_id": request_id}
+
+    def _handle_fetch_error(self, e: Exception, *, method: str = None, region_id: str = None) -> None:
+        """fetch 方法 except 位点调用：参数级/服务未开通恒上抛；其余类别 strict=True 上抛、
+        否则记录 WARNING 日志后返回 None——容错返回语义（break/返回已收集部分）仍由调用方法控制。
+
+        日志只发记录不配置 handler：logger 名 cid.<csp_name>.<类名>，结构化上下文在
+        record.cid_context；下游既有 logging 体系经层级传播接收，未配置时 WARNING+ 经
+        logging.lastResort 输出 stderr（老 print 的可见性不丢）。
+        """
+        info = self._extract_sdk_error(e)
+        cls = classify_error(info["status"], info["code"], info["message"])
+        exc = cls(str(e), cloud=self.csp_name, module=self.instance_type, method=method,
+                  region_id=region_id, code=info["code"], request_id=info["request_id"], original=e)
+        if isinstance(exc, ALWAYS_RAISE) or self.strict:
+            raise exc from e
+        logger = logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}")
+        logger.warning("[Error] %s failed: code=%s, message=%s, requestId=%s",
+                       method or "-", info["code"], info["message"], info["request_id"],
+                       extra={"cid_context": exc.to_dict()})
+
     def statistic_metric_data(self,field_name:str,statistics_approach:list=None,df_data:pd.DataFrame=None,group_by:str=None,rename_field_name:str=None)-> pd.DataFrame:
         if df_data is None or df_data.empty:
             if self.metric_data.empty:

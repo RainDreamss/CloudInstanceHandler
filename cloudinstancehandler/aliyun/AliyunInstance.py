@@ -28,6 +28,16 @@ class AliyunInstance(BasicDataFrame):
         self.csp_name = 'Aliyun'
         self.runtime = util_models.RuntimeOptions()
 
+    @staticmethod
+    def _extract_sdk_error(e: Exception) -> dict:
+        """Tea 系异常提取：TeaException 携带 code/message/data（statusCode/RequestId 在 data 内）"""
+        data = getattr(e, "data", None) or {}
+        status = getattr(e, "statusCode", None) or data.get("statusCode")
+        return {"status": status,
+                "code": getattr(e, "code", None),
+                "message": getattr(e, "message", None) or str(e),
+                "request_id": data.get("RequestId") or getattr(e, "request_id", None)}
+
     def _create_cms_client(self, region_id: str) -> CmsClient:
         """创建 CMS Tea 客户端（endpoint 按接入地域拼装，同 aliyun/CMS.py 模式；
         老 AcsClient 按 region 自动解析 endpoint，Tea 需显式指定）"""

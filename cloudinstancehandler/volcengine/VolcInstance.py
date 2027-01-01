@@ -1,6 +1,7 @@
 # coding: utf-8
 
 import asyncio
+import json
 import warnings
 from typing import List, Dict, Any, Optional
 from pprint import pprint
@@ -30,6 +31,25 @@ class VolcInstance(BasicDataFrame):
         self.sub_namespace: str = None
         self.dimension_name: str = "ResourceID"
         self.csp_name = "VolcEngine"
+
+    @staticmethod
+    def _extract_sdk_error(e: Exception) -> dict:
+        """火山 SDK 异常提取：ApiException 携带 status/reason/body；
+        业务错误码与 RequestId 在 body JSON 的 ResponseMetadata 内（如 ServiceNotEnabled）"""
+        code = message = request_id = None
+        body = getattr(e, "body", None)
+        if body:
+            try:
+                meta = (json.loads(body) or {}).get("ResponseMetadata") or {}
+                err = meta.get("Error") or {}
+                code, message = err.get("Code"), err.get("Message")
+                request_id = meta.get("RequestId")
+            except (TypeError, ValueError):
+                pass
+        return {"status": getattr(e, "status", None),
+                "code": code,
+                "message": message or getattr(e, "reason", None) or str(e),
+                "request_id": request_id}
 
     def _create_configuration(self, region_id: str = "cn-shanghai") -> volcenginesdkcore.Configuration:
         """
