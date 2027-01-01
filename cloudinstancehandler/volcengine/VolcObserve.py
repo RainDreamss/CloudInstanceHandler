@@ -22,7 +22,8 @@ class OBServer(VolcInstance):
       现改为与其他模块一致的正常追加（_accumulate_instance_info）
     - expandInsInfo → expand_instance_info → fetch_alarms_associated_resources
       （四云统一契约名；结果存 instance_data，原为 InsData；展开列已由 ResourceID
-      统一改名为规范列 resource_id，与其余三云一致）
+      统一改名为规范列 resource_id，规则 ID 原生列 id 复制出规范列 alarm_id，
+      规范列 alarm_id/resource_id 前置，与其余三云一致）
     """
 
     def __init__(self, access_key: str, secret_key: str) -> None:
@@ -95,15 +96,21 @@ class OBServer(VolcInstance):
 
         四云统一契约方法名（华为云 CES / 阿里云 CMS / 腾讯云 Monitor 同名）。
         提取规则 original_dimensions 字段中的 ResourceID 列表并 explode 为逐资源行，
-        展开列统一改名为规范列 resource_id（与其余三云一致，跨云可按此列直接 join）。
+        展开列统一改名为规范列 resource_id；规则 ID 原生列 id 另复制出规范列 alarm_id
+        （与其余三云一致，跨云可按同名列直接 join）。
 
         Returns:
-            pd.DataFrame: 规则×资源展开表（每行一个"规则-资源"对；无关联资源的规则
-            展开后 resource_id 为 NaN，语义同阿里/腾讯的 scope='ALL' 形态）
+            pd.DataFrame: 规则×资源展开表（每行一个"规则-资源"对；规范列
+            alarm_id/resource_id 前置，原生 id 列保留；无关联资源的规则展开后
+            resource_id 为 NaN，语义同阿里/腾讯的 scope='ALL' 形态）
         """
         if self.instance_info.empty:
             print("[Info] instance_info is empty. Please call fetch_alarm_rules first.")
             return pd.DataFrame()
+        if "id" not in self.instance_info.columns:
+            raise ValueError(
+                "instance_info 缺少 id 列，请先经 fetch_alarm_rules 累积可观测告警规则"
+            )
 
         df = self.instance_info.copy()
         df['original_dimensions'] = df['original_dimensions'].apply(
@@ -113,6 +120,11 @@ class OBServer(VolcInstance):
             lambda x: x.get('ResourceID', []) if isinstance(x, dict) else []
         )
         df_exploded = df.explode('resource_id').reset_index(drop=True)
+        # 规范列 alarm_id：由规则 ID 原生列 id 复制（保留 id 列，对齐阿里保留 RuleId / 腾讯保留 PolicyId 约定）
+        df_exploded['alarm_id'] = df_exploded['id']
+        # 统一规范列前置（对齐阿里云 CMS / 华为云 CES 列序约定；华为/火山规则无 ALL 绑定形态，无 scope 列）
+        unified_cols = ["alarm_id", "resource_id"]
+        df_exploded = df_exploded[unified_cols + [c for c in df_exploded.columns if c not in unified_cols]]
         self.instance_data = df_exploded
         return df_exploded
 
