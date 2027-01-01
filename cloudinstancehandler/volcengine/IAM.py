@@ -2,10 +2,12 @@
 # coding=utf-8
 
 import asyncio
+import logging
 from typing import List, Optional, Dict, Any
 from pprint import pprint
 
 from cloudinstancehandler.volcengine.VolcInstance import VolcInstance
+from cloudinstancehandler.common.exceptions import CIDError, ALWAYS_RAISE
 from volcenginesdkcore.rest import ApiException
 import volcenginesdkcore
 import volcenginesdkiam
@@ -72,9 +74,10 @@ class IAM(VolcInstance):
                 raw_records = self.fetch_all_users(max_items=max_items)
 
         except ApiException as e:
-            print(f"[Error] Failed to fetch IAM users: {e}")
+            # 统一错误策略：参数级/服务未开通恒上抛；其余记日志容错返回已收集部分（strict 时上抛）
+            self._handle_fetch_error(e, method="fetch_instance_info", region_id=self.region_id)
         except Exception as e:
-            print(f"[Error] Unexpected error when fetching IAM users: {e}")
+            self._handle_fetch_error(e, method="fetch_instance_info", region_id=self.region_id)
 
         if auto_accumulate and raw_records:
             self._accumulate_instance_info(raw_records)
@@ -92,7 +95,7 @@ class IAM(VolcInstance):
             Optional[Dict[str, Any]]: 用户信息字典（已去除外层嵌套），不存在返回 None
 
         Raises:
-            ApiException: API 调用失败时抛出异常
+            CIDError: 统一错误策略：参数级/服务未开通恒上抛；其余类别 strict 时上抛（非 strict 记录日志后原样重抛原异常）
         """
         configuration = self._create_configuration()
         volcenginesdkcore.Configuration.set_default(configuration)
@@ -115,6 +118,8 @@ class IAM(VolcInstance):
         except ApiException as e:
             if "EntityNotExist" in str(e) or "UserNotExist" in str(e):
                 return None
+            # 统一错误策略：参数级/服务未开通恒上抛；其余记日志后保留原重抛语义（strict 时上抛 CID*）
+            self._handle_fetch_error(e, method="fetch_user", region_id=self.region_id)
             raise
 
     def fetch_all_users(
@@ -184,7 +189,8 @@ class IAM(VolcInstance):
                 list_users_request.marker = next_marker
 
         except ApiException as e:
-            print(f"[Error] Failed to fetch users: {e}")
+            # 统一错误策略：参数级/服务未开通恒上抛；其余记日志容错返回已收集部分（strict 时上抛）
+            self._handle_fetch_error(e, method="fetch_all_users", region_id=self.region_id)
 
         return records
 
@@ -222,7 +228,8 @@ class IAM(VolcInstance):
                     user = await loop.run_in_executor(None, self.fetch_user, name)
                     return user
                 except Exception as e:
-                    print(f"[Error] Failed to fetch user {name}: {e}")
+                    # 统一错误策略：参数级/服务未开通经 gather 穿透（见结果循环）；其余记日志容错返回 None
+                    self._handle_fetch_error(e, method="fetch_user", region_id=self.region_id)
                     return None
 
         # 创建所有并发任务
@@ -234,10 +241,17 @@ class IAM(VolcInstance):
         # 过滤有效结果
         raw_records = []
         for result in results:
-            if isinstance(result, dict):
+            if isinstance(result, CIDError):
+                # gather 捕获的 CID*：参数级/服务未开通或 strict 恒上抛（穿透并发）
+                if isinstance(result, ALWAYS_RAISE) or self.strict:
+                    raise result
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] batch task error: %s", result)
+            elif isinstance(result, dict):
                 raw_records.append(result)
             elif isinstance(result, Exception):
-                print(f"[Error] Fetch task failed: {result}")
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] Fetch task failed: %s", result)
 
         if auto_accumulate and raw_records:
             self._accumulate_instance_info(raw_records)
@@ -317,7 +331,8 @@ class IAM(VolcInstance):
                     groups.append(dict(group))
             return groups
         except ApiException as e:
-            print(f"[Error] Failed to get groups for user '{user_name}': {e}")
+            # 统一错误策略：参数级/服务未开通恒上抛；其余记日志容错返回空列表（strict 时上抛）
+            self._handle_fetch_error(e, method="get_user_groups", region_id=self.region_id)
             return []
 
     def get_user_policies(self, user_name: str) -> Dict[str, List[Dict[str, Any]]]:
@@ -373,7 +388,8 @@ class IAM(VolcInstance):
                                 result["group_policies"].append(policy)
 
         except ApiException as e:
-            print(f"[Error] Failed to get policies for user '{user_name}': {e}")
+            # 统一错误策略：参数级/服务未开通恒上抛；其余记日志容错返回已收集部分（strict 时上抛）
+            self._handle_fetch_error(e, method="get_user_policies", region_id=self.region_id)
 
         return result
 
@@ -410,7 +426,8 @@ class IAM(VolcInstance):
                 return response.to_dict()
             return {}
         except ApiException as e:
-            print(f"[Error] Failed to create user '{user_name}': {e}")
+            # 统一错误策略：参数级/服务未开通恒上抛；其余记日志容错返回空 dict（strict 时上抛）
+            self._handle_fetch_error(e, method="create_user", region_id=self.region_id)
             return {}
 
     def delete_user(self, user_name: str) -> bool:
@@ -421,7 +438,8 @@ class IAM(VolcInstance):
             user_name: 用户名
 
         Returns:
-            bool: 删除成功返回 True，失败返回 False
+            bool: 删除成功返回 True；非参数级接口异常时记日志返回 False
+            （参数级/服务未开通恒上抛，strict 时全部上抛）
         """
         configuration = self._create_configuration()
         volcenginesdkcore.Configuration.set_default(configuration)
@@ -435,7 +453,8 @@ class IAM(VolcInstance):
             api_instance.delete_user(delete_user_request)
             return True
         except ApiException as e:
-            print(f"[Error] Failed to delete user '{user_name}': {e}")
+            # 统一错误策略：参数级/服务未开通恒上抛；其余记日志容错返回 False（strict 时上抛）
+            self._handle_fetch_error(e, method="delete_user", region_id=self.region_id)
             return False
 
 

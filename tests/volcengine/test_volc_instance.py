@@ -10,8 +10,10 @@ import pytest
 import pandas as pd
 
 import volcenginesdkvolcobserve
+from volcenginesdkcore.rest import ApiException
 from cloudinstancehandler.volcengine.VolcInstance import VolcInstance
 from cloudinstancehandler.common.funcs import get_time_range
+from cloudinstancehandler.common.exceptions import CIDParameterError, CIDServerError
 
 FAKE_AK, FAKE_SK = "TEST_FAKE_AK", "TEST_FAKE_SK"
 
@@ -31,13 +33,17 @@ class FakeDictResp:
         return self._payload
 
 
-def make_fake_api(state):
+def make_fake_api(state, error=None, fail_on_value=None):
     class FakeApi:
         def __init__(self, client):
             pass
 
         def get_metric_data(self, request):
             state["requests"].append(request)
+            if error is not None:
+                values = {d.value for inst in request.instances for d in inst.dimensions}
+                if fail_on_value is None or fail_on_value in values:
+                    raise error
             results = []
             for inst in request.instances:
                 dims = [{"name": d.name, "value": d.value} for d in inst.dimensions]
@@ -127,3 +133,37 @@ def test_multi_dim_statistics_explicit_group_by(monkeypatch):
         dimensions_df=dims_df, statistics_approach=["max"], group_by="instanceId"))
     assert "disk_usage_max" in df.columns
     assert df.iloc[0]["disk_usage_max"] == 10.0
+
+
+def test_batch_400_raises_parameter_error_through_gather(monkeypatch):
+    """并发批次中任一任务 400：非 strict 也经 gather 穿透上抛 CIDParameterError"""
+    state = {"requests": []}
+    monkeypatch.setattr(
+        volcenginesdkvolcobserve, "VOLCOBSERVEApi",
+        make_fake_api(state, error=ApiException(status=400, reason="Bad Request")))
+    probe = _Probe()
+    with pytest.raises(CIDParameterError):
+        asyncio.run(probe.fetch_metric_data(
+            instance_ids=["res-test-001", "res-test-002"], metric_name="cpu",
+            time_range=get_time_range(start_offset_minutes=10), page_size=1))
+
+
+def test_batch_500_tolerated_non_strict_strict_raises(monkeypatch):
+    """500 非 strict 容错（失败批次返回空，保留成功批次）；strict=True 抛 CIDServerError"""
+    state = {"requests": []}
+    monkeypatch.setattr(
+        volcenginesdkvolcobserve, "VOLCOBSERVEApi",
+        make_fake_api(state, error=ApiException(status=500, reason="Internal Error"),
+                      fail_on_value="res-test-002"))
+    probe = _Probe()
+    df = asyncio.run(probe.fetch_metric_data(
+        instance_ids=["res-test-001", "res-test-002"], metric_name="cpu",
+        time_range=get_time_range(start_offset_minutes=10), page_size=1))
+    assert list(df["ResourceID"]) == ["res-test-001"]  # 失败批次容错为空，不抛
+
+    strict_probe = _Probe()
+    strict_probe.strict = True
+    with pytest.raises(CIDServerError):
+        asyncio.run(strict_probe.fetch_metric_data(
+            instance_ids=["res-test-001", "res-test-002"], metric_name="cpu",
+            time_range=get_time_range(start_offset_minutes=10), page_size=1))

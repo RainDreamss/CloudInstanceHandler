@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import warnings
 from typing import List, Dict, Any, Optional
 from pprint import pprint
@@ -9,6 +10,7 @@ import pandas as pd
 
 from cloudinstancehandler.common.funcs import get_time_range
 from cloudinstancehandler.common.BasicDataFrame import BasicDataFrame
+from cloudinstancehandler.common.exceptions import CIDError, ALWAYS_RAISE
 from cloudinstancehandler.common.deprecated import deprecated_alias, remap_legacy_kwargs
 
 import volcenginesdkcore
@@ -181,7 +183,9 @@ class VolcInstance(BasicDataFrame):
                         )
                         return response.to_dict()
                     except ApiException as e:
-                        print(f"\nError: Exception when calling GetMetricData: {e}\n")
+                        # 统一错误策略：参数级/服务未开通恒上抛（经 executor→gather 传递后由结果循环重抛）；
+                        # 其余非 strict 记日志容错返回 None（该批次返回空），strict 上抛
+                        self._handle_fetch_error(e, method="fetch_metric_data", region_id=region_id)
                         return None
 
                 response_json = await loop.run_in_executor(None, sync_fetch)
@@ -205,7 +209,14 @@ class VolcInstance(BasicDataFrame):
 
         df_combined = pd.DataFrame()
         for result in results:
-            if isinstance(result, pd.DataFrame) and not result.empty:
+            if isinstance(result, CIDError):
+                # gather 会捕获批次助手抛出的 CID* 异常：参数级/服务未开通恒上抛（穿透并发），
+                # strict 时全上抛；非 strict 防御分支（理论上助手已容错不会到这）
+                if isinstance(result, ALWAYS_RAISE) or self.strict:
+                    raise result
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] batch task error: %s", result)
+            elif isinstance(result, pd.DataFrame) and not result.empty:
                 df_combined = pd.concat([df_combined, result], ignore_index=True)
             elif isinstance(result, Exception):
                 print(f"[Error] Unexpected task error: {result}")

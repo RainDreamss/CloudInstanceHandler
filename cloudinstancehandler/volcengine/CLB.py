@@ -98,10 +98,11 @@ class CLB(VolcInstance):
                     else:
                         page_number += 1
                 except ApiException as e:
-                    print(f"Exception when fetching CLB instances in {region_id}: {e}\n")
+                    # 统一错误策略：参数级/服务未开通恒上抛；其余记日志容错（strict 时上抛）
+                    self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                     break
                 except Exception as e:
-                    print(f"Unexpected error when fetching CLB instances in {region_id}: {e}\n")
+                    self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                     break
 
         # 注入衍生字段：计费类型文本与 region_id（接口返回中无 region 字段）

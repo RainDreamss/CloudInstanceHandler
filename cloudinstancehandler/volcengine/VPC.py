@@ -2,11 +2,13 @@
 
 import asyncio
 import datetime
+import logging
 from typing import Any, Dict, List, Optional, Union
 
 import pandas as pd
 
 from cloudinstancehandler.common.funcs import get_time_range
+from cloudinstancehandler.common.exceptions import CIDError, ALWAYS_RAISE
 from cloudinstancehandler.volcengine.VolcInstance import VolcInstance
 from cloudinstancehandler.volcengine.ECS import ECS, ENI
 from cloudinstancehandler.volcengine.CLB import CLB
@@ -111,7 +113,8 @@ class EIP(VolcInstance):
                     response_dict = await loop.run_in_executor(None, sync_fetch)
                     return response_dict.get('eip_addresses') or []
                 except ApiException as e:
-                    print(f"[Warn] Failed to fetch EIP batch in {region_id}: {e}")
+                    # 统一错误策略：参数级/服务未开通恒上抛（经 gather 穿透，见结果循环）；其余记日志容错返回空批次
+                    self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                     return []
 
         semaphore = asyncio.Semaphore(10)
@@ -130,10 +133,17 @@ class EIP(VolcInstance):
 
         records: List[Dict[str, Any]] = []
         for res in results:
-            if isinstance(res, list):
+            if isinstance(res, CIDError):
+                # gather 捕获的 CID*：参数级/服务未开通或 strict 恒上抛（穿透并发）
+                if isinstance(res, ALWAYS_RAISE) or self.strict:
+                    raise res
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] batch task error: %s", res)
+            elif isinstance(res, list):
                 records.extend(res)
             elif isinstance(res, Exception):
-                print(f"[Error] Unexpected task error: {res}")
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] Unexpected task error: %s", res)
         return records
 
     async def _fetch_all_async(
@@ -170,10 +180,11 @@ class EIP(VolcInstance):
                 else:
                     page_number += 1
             except ApiException as e:
-                print(f"[Error] Failed to fetch EIP page {page_number} in {region_id}: {e}")
+                # 统一错误策略：参数级/服务未开通恒上抛；其余记日志容错（strict 时上抛）
+                self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                 break
             except Exception as e:
-                print(f"[Error] Unexpected error when fetching EIP page {page_number} in {region_id}: {e}")
+                self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                 break
 
         return raw_records
@@ -242,6 +253,7 @@ class EIP(VolcInstance):
             if not eni_df.empty:
                 eni_ids = eni_df['instance_id'].dropna().unique().tolist()
                 eni_handler = ENI(self.access_key, self.secret_key)
+                eni_handler.strict = self.strict  # strict 模式继承到内部子查询
                 eni_records = await eni_handler.fetch_instance_info(
                     region_id=region_id,
                     instance_ids=eni_ids,
@@ -303,6 +315,7 @@ class EIP(VolcInstance):
             ]['target_instance_id'].unique().tolist()
             if ecs_targets:
                 ecs_handler = ECS(self.access_key, self.secret_key)
+                ecs_handler.strict = self.strict
                 ecs_records = await ecs_handler.fetch_instance_info(
                     region_id=region_id,
                     instance_ids=ecs_targets,
@@ -319,6 +332,7 @@ class EIP(VolcInstance):
             ]['target_instance_id'].unique().tolist()
             if clb_targets:
                 clb_handler = CLB(self.access_key, self.secret_key)
+                clb_handler.strict = self.strict
                 clb_records = await clb_handler.fetch_instance_info(
                     region_id=region_id,
                     instance_ids=clb_targets,
@@ -334,6 +348,7 @@ class EIP(VolcInstance):
             ]['target_instance_id'].unique().tolist()
             if nat_targets:
                 nat_handler = NAT(self.access_key, self.secret_key)
+                nat_handler.strict = self.strict
                 nat_records = await nat_handler.fetch_instance_info(
                     region_id=region_id,
                     instance_ids=nat_targets,
@@ -446,10 +461,11 @@ class BandwidthPackage(VolcInstance):
                 else:
                     page_number += 1
             except ApiException as e:
-                print(f"Exception when fetching BandwidthPackage in {region_id}: {e}\n")
+                # 统一错误策略：参数级/服务未开通恒上抛；其余记日志容错（strict 时上抛）
+                self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                 break
             except Exception as e:
-                print(f"Unexpected error when fetching BandwidthPackage in {region_id}: {e}\n")
+                self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                 break
 
         # 接口返回中无 region 字段，手动注入以保证统一规范
@@ -572,6 +588,7 @@ class BandwidthPackage(VolcInstance):
         # （对齐 aliyun/hwyun 的 instance_info 原生自带完整字段，排名结果保全实例信息，
         #  同时补上 query_binded_info 所需的 instance_id/instance_type 绑定字段）
         eip_handler = EIP(self.access_key, self.secret_key)
+        eip_handler.strict = self.strict
         for region in df_eips['region_id'].dropna().unique():
             ids = df_eips[df_eips['region_id'] == region]['allocation_id'].dropna().unique().tolist()
             if ids:
@@ -594,6 +611,7 @@ class BandwidthPackage(VolcInstance):
             async with semaphore:
                 # 每次查询使用独立 handler，避免并发写同一实例的 metric_data
                 eip_handler = EIP(self.access_key, self.secret_key)
+                eip_handler.strict = self.strict
                 return await eip_handler.fetch_metric_data(
                     instance_ids=ids,
                     metric_name=metric_name,
@@ -625,11 +643,18 @@ class BandwidthPackage(VolcInstance):
         current_frames = []
         previous_frames = []
         for meta, res in zip(task_meta, results):
-            if isinstance(res, pd.DataFrame):
+            if isinstance(res, CIDError):
+                # gather 捕获的 CID*：参数级/服务未开通或 strict 恒上抛（穿透并发）
+                if isinstance(res, ALWAYS_RAISE) or self.strict:
+                    raise res
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] metric task error: %s", res)
+            elif isinstance(res, pd.DataFrame):
                 if not res.empty:
                     (current_frames if meta == 'current' else previous_frames).append(res)
             elif isinstance(res, Exception):
-                print(f"[Error] Metric task failed: {res}")
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] Metric task failed: %s", res)
 
         df_current = pd.concat(current_frames, ignore_index=True) if current_frames else pd.DataFrame()
         df_previous = pd.concat(previous_frames, ignore_index=True) if previous_frames else pd.DataFrame()

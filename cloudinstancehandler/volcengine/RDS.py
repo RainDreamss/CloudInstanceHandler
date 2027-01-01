@@ -1,11 +1,13 @@
 # coding: utf-8
 
 import asyncio
+import logging
 from typing import Any, Dict, List, Optional, Union
 
 import pandas as pd
 
 from cloudinstancehandler.volcengine.VolcInstance import VolcInstance
+from cloudinstancehandler.common.exceptions import CIDError, ALWAYS_RAISE
 
 import volcenginesdkcore
 import volcenginesdkrdsmysqlv2
@@ -51,7 +53,8 @@ class RDS(VolcInstance):
             region_id: 发起请求的地域，默认 cn-beijing
 
         Returns:
-            Union[pd.DataFrame, List[Dict]]: 地域列表；接口异常时返回内置兜底列表
+            Union[pd.DataFrame, List[Dict]]: 地域列表；非参数级接口异常时记日志返回内置兜底列表
+            （参数级/服务未开通恒上抛，strict 时全部上抛）
         """
         api_instance = self._create_api_instance(region_id)
         loop = asyncio.get_running_loop()
@@ -65,7 +68,8 @@ class RDS(VolcInstance):
             response_dict = await loop.run_in_executor(None, sync_fetch)
             regions_list_data = response_dict.get('regions') or self.DEFAULT_REGIONS
         except ApiException as e:
-            print(f"Exception when calling describe_regions: {e}\n")
+            # 统一错误策略：参数级/服务未开通恒上抛；其余记日志容错返回内置兜底列表（strict 时上抛）
+            self._handle_fetch_error(e, method="fetch_regions", region_id=region_id)
             regions_list_data = self.DEFAULT_REGIONS
 
         if raw_data:
@@ -116,10 +120,11 @@ class RDS(VolcInstance):
                 else:
                     page_number += 1
             except ApiException as e:
-                print(f"Exception when fetching RDS instances in {region_id}: {e}\n")
+                # 统一错误策略：参数级/服务未开通恒上抛；其余记日志容错（strict 时上抛）
+                self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                 break
             except Exception as e:
-                print(f"Unexpected error when fetching RDS instances in {region_id}: {e}\n")
+                self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                 break
 
         # 接口返回中已含 region_id 字段；如缺失则手动注入以保证统一规范
@@ -176,7 +181,8 @@ class RDS(VolcInstance):
                     response_dict['instance_id'] = basic_info.get('instance_id', instance_id)
                     return response_dict
                 except ApiException as e:
-                    print(f"Exception when fetching detail of {instance_id} in {region}: {e}\n")
+                    # 统一错误策略：参数级/服务未开通恒上抛（经 gather 穿透，见结果循环）；其余记日志容错返回 None
+                    self._handle_fetch_error(e, method="fetch_instance_detail_info", region_id=region)
                     return None
 
         tasks = []
@@ -192,10 +198,17 @@ class RDS(VolcInstance):
 
         list_data = []
         for res in results:
-            if isinstance(res, dict):
+            if isinstance(res, CIDError):
+                # gather 捕获的 CID*：参数级/服务未开通或 strict 恒上抛（穿透并发）
+                if isinstance(res, ALWAYS_RAISE) or self.strict:
+                    raise res
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] batch task error: %s", res)
+            elif isinstance(res, dict):
                 list_data.append(res)
             elif isinstance(res, Exception):
-                print(f"[Error] Unexpected task error: {res}")
+                logging.getLogger(f"cid.{self.csp_name}.{self.instance_type}").warning(
+                    "[Error] Unexpected task error: %s", res)
 
         df_data = pd.DataFrame(list_data)
         self.instance_data = df_data

@@ -58,7 +58,8 @@ class ECS(VolcInstance):
             page_size: 每页返回数量（max_results）
 
         Returns:
-            Union[pd.DataFrame, List[Dict]]: 地域列表；接口异常时返回已获取的部分
+            Union[pd.DataFrame, List[Dict]]: 地域列表；非参数级接口异常时记日志返回已获取的部分
+            （参数级/服务未开通恒上抛，strict 时全部上抛）
         """
         configuration = self._create_configuration(region_id)
         api_instance = volcenginesdkecs.ECSApi(volcenginesdkcore.ApiClient(configuration))
@@ -85,7 +86,8 @@ class ECS(VolcInstance):
                 if not next_token:
                     break
             except ApiException as e:
-                print(f"Exception when fetching regions: {e}\n")
+                # 统一错误策略：参数级/服务未开通恒上抛；其余记日志容错（strict 时上抛）
+                self._handle_fetch_error(e, method="fetch_regions", region_id=region_id)
                 break
 
         self.regions = pd.DataFrame(raw_records)
@@ -167,7 +169,8 @@ class ECS(VolcInstance):
                     raw_records.extend(instances)
                     next_token = response_dict.get('next_token')
                 except ApiException as e:
-                    print(f"Exception occurred while fetching instances in {region_id}: {e}\n")
+                    # 统一错误策略：参数级/服务未开通恒上抛；其余记日志容错（strict 时上抛）
+                    self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                     break
 
         # 添加region_id字段（火山云API返回数据中不包含）
@@ -236,7 +239,8 @@ class ECS(VolcInstance):
                 raw_records.extend(instance_types)
                 next_token = response_dict.get('next_token')
             except ApiException as e:
-                print(f"Exception when calling API in {region_id}: {e}\n")
+                # 统一错误策略：参数级/服务未开通恒上抛；其余记日志容错（strict 时上抛）
+                self._handle_fetch_error(e, method="fetch_specification_info", region_id=region_id)
                 break
 
         df_data = pd.DataFrame(raw_records)
@@ -298,7 +302,8 @@ class ECS(VolcInstance):
             await loop.run_in_executor(None, sync_modify)
             return True
         except ApiException as e:
-            print(f"Exception when modifying instance {instance_id} in {region_id}: {e}\n")
+            # 统一错误策略：参数级/服务未开通恒上抛；其余记日志容错返回 False（strict 时上抛）
+            self._handle_fetch_error(e, method="modify_instance_attribute", region_id=region_id)
             return False
 
     def extract_eni_from_instance_info(self) -> pd.DataFrame:
@@ -402,7 +407,8 @@ class ENI(VolcInstance):
                     if not next_token:
                         break
                 except ApiException as e:
-                    print(f"Exception when fetching ENI info in {region_id}: {e}\n")
+                    # 统一错误策略：参数级/服务未开通恒上抛；其余记日志容错（strict 时上抛）
+                    self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                     break
 
         # 提升挂载的 ECS 实例 ID 至顶层字段，并注入 region_id（接口返回中无该字段）
@@ -484,7 +490,8 @@ class Disks(VolcInstance):
                 raw_records.extend(disks)
                 next_token = response_dict.get('next_token')
             except ApiException as e:
-                print(f"Exception when fetching disks in {region_id}: {e}\n")
+                # 统一错误策略：参数级/服务未开通恒上抛；其余记日志容错（strict 时上抛）
+                self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                 break
 
         if auto_accumulate and raw_records:
@@ -511,7 +518,8 @@ class Disks(VolcInstance):
             retention_days: 保留天数
 
         Returns:
-            Optional[Dict[str, Any]]: 快照信息，失败返回 None
+            Optional[Dict[str, Any]]: 快照信息；非参数级接口异常时记日志返回 None
+            （参数级/服务未开通恒上抛，strict 时全部上抛）
         """
         configuration = self._create_configuration(region_id)
         volcenginesdkcore.Configuration.set_default(configuration)
@@ -533,5 +541,6 @@ class Disks(VolcInstance):
             result = await loop.run_in_executor(None, sync_create)
             return result
         except ApiException as e:
-            print(f"Create Snapshot Failed, DiskId: {disk_id}, Error: {e}\n")
+            # 统一错误策略：参数级/服务未开通恒上抛；其余记日志容错返回 None（strict 时上抛）
+            self._handle_fetch_error(e, method="create_snapshot", region_id=region_id)
             return None

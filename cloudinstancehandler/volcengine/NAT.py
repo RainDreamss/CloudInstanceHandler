@@ -102,10 +102,11 @@ class NAT(VolcInstance):
                     else:
                         page_number += 1
                 except ApiException as e:
-                    print(f"Exception when fetching NAT gateways in {region_id}: {e}\n")
+                    # 统一错误策略：参数级/服务未开通恒上抛；其余记日志容错（strict 时上抛）
+                    self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                     break
                 except Exception as e:
-                    print(f"Unexpected error when fetching NAT gateways in {region_id}: {e}\n")
+                    self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                     break
 
         # 接口返回中无 region 字段，手动注入以保证统一规范

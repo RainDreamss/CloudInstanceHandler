@@ -81,10 +81,11 @@ class Redis(VolcInstance):
                 else:
                     page_number += 1
             except ApiException as e:
-                print(f"Exception when fetching Redis instances in {region_id}: {e}\n")
+                # 统一错误策略：参数级/服务未开通恒上抛；其余记日志容错（strict 时上抛）
+                self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                 break
             except Exception as e:
-                print(f"Unexpected error when fetching Redis instances in {region_id}: {e}\n")
+                self._handle_fetch_error(e, method="fetch_instance_info", region_id=region_id)
                 break
 
         # 接口返回中已含 region_id 字段；如缺失则手动注入以保证统一规范
