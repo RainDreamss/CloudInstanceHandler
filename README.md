@@ -12,8 +12,8 @@
 - **模块化设计**：按 `<云厂商>/<产品>.py` 组织（如 `aliyun/ECS.py`、`volcengine/VPC.py`），基于抽象基类 `BasicDataFrame`，易于扩展新云平台
 - **自动分页**：智能处理云平台 API 的数据点限制（如华为云 ≤3000 点/请求）与各类分页机制（NextToken / marker / page_number）
 - **灵活聚合**：支持按实例、时间等维度进行 `max`/`min`/`avg`/`95分位` 等统计
-- **异步并发**：阿里云、火山云新模块采用 async 实现，内置并发控制
-- **生产就绪**：包含错误重试、限流等待、类型校验等健壮性设计
+- **异步并发**：阿里云、火山云、腾讯云新模块采用 async 实现，内置并发控制
+- **生产就绪**：统一错误上报（CID* 结构化异常 + strict 模式 + logging）、限流等待、类型校验等健壮性设计
 
 ## 安装
 
@@ -96,7 +96,26 @@ BasicDataFrame                   # 数据模型 + 通用操作（统计、保存
 ### 异步策略（按各云 SDK 能力适配）
 
 - **阿里云 / 火山云**：新模块为 async 实现（火山云 SDK 无原生异步，通过 `asyncio.run_in_executor` 包装 + `Semaphore` 并发控制）；两云的基类指标方法 `fetch_metric_data` 例外：阿里云为同步，火山云为 async
-- **华为云 / 腾讯云**：以同步为主，但部分方法（华为云 IAM、VPC/GBWP）用 `asyncio.to_thread` 包装为 async，逐方法以 docstring 为准
+- **华为云**：以同步为主，但部分方法（IAM、VPC/GBWP）用 `asyncio.to_thread` 包装为 async，逐方法以 docstring 为准
+- **腾讯云**：新模块（Resource/Monitor/CAM）经官方伴生异步包为 async；老模块以同步为主
+
+### 统一错误上报（2.3.0 起，2.4.0 全模块覆盖）
+
+- 异常族 `cloudinstancehandler.common.exceptions.CIDError`：参数/服务未开通/权限/限流/网络/服务端/业务码/未知八类；携带 `cloud/module/method/code/request_id/region_id` 结构化上下文与 `to_dict()`，原 SDK 异常保留在 `__cause__` / `original`
+- **恒上抛**（与 strict 无关）：参数级错误（HTTP 400 / MissingParameter / InvalidParameter）、服务未开通（ServiceNotEnabled）
+- **strict 模式**：构造后设 `obj.strict = True`，所有错误包装为 CID* 上抛（平台异步任务推荐）；默认 False 记日志后容错返回已收集部分（老契约不变）
+- **logging**：CID 只发记录不配置 handler（logger 名 `cid.<cloud>.<类名>`，结构化上下文在 `record.cid_context`），下游既有 logging 体系经层级传播自动接收；未配置时 WARNING+ 经 lastResort 可见
+- 并发（gather）结果循环对 CID* 穿透重抛；内部子 handler 继承外层 strict
+- 例外保持原样：阿里云基类指标查询异常原生上抛；文件 I/O 兜底、解析守卫等非 API 位点不接入
+
+```python
+from cloudinstancehandler.common.exceptions import CIDError
+res.strict = True                      # 异步任务：失败必须显式
+try:
+    records = await res.fetch_instance_info()
+except CIDError as e:
+    log_task_failure(e.to_dict())      # 结构化上下文直接落任务日志
+```
 
 ## 核心数据结构与工作流
 
